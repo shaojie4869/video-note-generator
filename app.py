@@ -32,6 +32,7 @@ from study_buddy.schemas import (
     HighlightCreate,
     JobCreate,
     JobUpdate,
+    PointNoteUpdate,
 )
 from study_buddy.sources import BilibiliClient, SourceError, ffmpeg_executable, validate_local_video
 from study_buddy.summarizer import OpenAICompatibleProvider, SummaryService
@@ -101,6 +102,7 @@ def health() -> dict:
             "system",
             "highlights",
             "search",
+            "point_notes",
         ],
     }
 
@@ -427,6 +429,26 @@ def remove_highlight(job_id: str, highlight_id: int) -> dict:
     if not database.delete_highlight(job_id, highlight_id):
         raise HTTPException(status_code=404, detail="这个标记已经不存在了。")
     return {"ok": True}
+
+
+@app.get("/api/jobs/{job_id}/point-notes")
+def list_point_notes(job_id: str) -> dict:
+    """读这篇笔记里所有「我的理解」。"""
+    if not database.get_job(job_id):
+        raise HTTPException(status_code=404, detail="任务不存在。")
+    return {"notes": database.list_point_notes(job_id)}
+
+
+@app.put("/api/jobs/{job_id}/point-notes")
+def save_point_note(job_id: str, payload: PointNoteUpdate) -> dict:
+    """保存某个知识点下自己写的内容；内容清空即删除。"""
+    if not database.get_job(job_id):
+        raise HTTPException(status_code=404, detail="任务不存在。")
+    key = payload.key.strip()
+    if not key:
+        raise HTTPException(status_code=400, detail="知识点标识不能为空。")
+    database.save_point_note(job_id, key, payload.content)
+    return {"ok": True, "key": key}
 
 
 @app.post("/api/jobs/{job_id}/questions")

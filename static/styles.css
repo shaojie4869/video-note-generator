@@ -3303,3 +3303,113 @@ mark.search-mark {
   gap: 10px;
   padding: 14px 22px 18px;
 }
+
+/* ---------- 每个知识点下的「我的理解」 ---------- */
+
+.kp-block {
+  position: relative;
+}
+
+/* 右侧留出按钮的位置，长标题不会钻到按钮底下 */
+.kp-block > h3 {
+  padding-right: 96px;
+}
+
+.kp-toggle {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.6;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.kp-toggle:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.kp-toggle.has-note::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+
+.kp-toggle[aria-expanded="true"] {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.kp-panel {
+  margin: 8px 0 16px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--primary);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+}
+
+.kp-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.kp-status::after {
+  content: "";
+}
+
+.kp-status[data-status="saving"]::after {
+  content: "保存中…";
+  color: var(--muted);
+}
+
+.kp-status[data-status="saved"]::after {
+  content: "已保存";
+  color: var(--success);
+}
+
+.kp-status[data-status="error"]::after {
+  content: "保存失败，改动还在，稍后再试";
+  color: var(--danger);
+}
+
+.kp-input {
+  display: block;
+  width: 100%;
+  min-height: 92px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.85;
+  resize: vertical;
+}
+
+.kp-input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.12);
+}
+

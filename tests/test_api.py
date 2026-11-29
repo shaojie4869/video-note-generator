@@ -319,3 +319,41 @@ def test_regenerate_questions_reports_provider_failure(tmp_path, monkeypatch):
         assert response.status_code == 400
         assert "空内容" in response.json()["detail"]
         client.delete(f"/api/jobs/{job['id']}", headers=HEADERS)
+
+
+def test_point_notes_endpoints_roundtrip(tmp_path, monkeypatch):
+    monkeypatch.setattr(application.jobs, "_start", lambda *args: None)
+    video = tmp_path / "point.mp4"
+    video.write_bytes(b"test")
+    with TestClient(application.app, base_url="http://127.0.0.1:8765") as client:
+        job = client.post(
+            "/api/jobs",
+            headers=HEADERS,
+            json={"source_type": "local", "source_ref": str(video), "title": "1-2 线程"},
+        ).json()["job"]
+        url = f"/api/jobs/{job['id']}/point-notes"
+        assert client.get(url, headers=HEADERS).json()["notes"] == []
+
+        saved = client.put(
+            url,
+            headers=HEADERS,
+            json={"key": "线程与进程", "content": "线程共享地址空间"},
+        )
+        assert saved.status_code == 200
+        listed = client.get(url, headers=HEADERS).json()["notes"]
+        assert [(item["point_key"], item["content"]) for item in listed] == [
+            ("线程与进程", "线程共享地址空间")
+        ]
+
+        cleared = client.put(url, headers=HEADERS, json={"key": "线程与进程", "content": ""})
+        assert cleared.status_code == 200
+        assert client.get(url, headers=HEADERS).json()["notes"] == []
+
+        too_long = client.put(
+            url, headers=HEADERS, json={"key": "x", "content": "字" * 20001}
+        )
+        assert too_long.status_code == 422
+        assert client.put(
+            "/api/jobs/not-a-job/point-notes", headers=HEADERS, json={"key": "x", "content": "y"}
+        ).status_code == 404
+        client.delete(f"/api/jobs/{job['id']}", headers=HEADERS)

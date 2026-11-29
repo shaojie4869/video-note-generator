@@ -122,3 +122,38 @@ def test_usage_today_uses_local_midnight(tmp_path):
     summary = database.usage_summary()
     assert summary["today"]["calls"] == 1
     assert summary["today"]["tokens"] == 100
+
+
+def test_point_notes_are_saved_listed_and_cleared(tmp_path):
+    database = Database(tmp_path / "history.db")
+    job = database.create_job("local", "/videos/1.mp4", "1-1 进程", "ck", 0)
+    database.save_point_note(job["id"], "进程与线程的区别", "进程是资源分配单位")
+    database.save_point_note(job["id"], "调度算法", "先来先服务会让短作业等太久")
+
+    notes = {item["point_key"]: item["content"] for item in database.list_point_notes(job["id"])}
+    assert notes == {
+        "进程与线程的区别": "进程是资源分配单位",
+        "调度算法": "先来先服务会让短作业等太久",
+    }
+
+    # 同一个键再写就是覆盖，不是追加
+    database.save_point_note(job["id"], "进程与线程的区别", "线程是调度单位")
+    notes = {item["point_key"]: item["content"] for item in database.list_point_notes(job["id"])}
+    assert notes["进程与线程的区别"] == "线程是调度单位"
+
+    # 清空内容等于删除，不留下空记录
+    database.save_point_note(job["id"], "调度算法", "   ")
+    assert [item["point_key"] for item in database.list_point_notes(job["id"])] == ["进程与线程的区别"]
+
+    # 删任务时一起清掉
+    database.delete_job(job["id"])
+    assert database.list_point_notes(job["id"]) == []
+
+
+def test_point_note_requires_key(tmp_path):
+    import pytest
+
+    database = Database(tmp_path / "history.db")
+    job = database.create_job("local", "/videos/1.mp4", "课程", "ck", 0)
+    with pytest.raises(ValueError):
+        database.save_point_note(job["id"], "   ", "内容")

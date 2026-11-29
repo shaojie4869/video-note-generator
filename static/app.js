@@ -49,6 +49,8 @@ const state = {
   // 划重点：按笔记缓存，渲染后按「原文 + 起始位置」贴回去
   highlights: { jobId: '', summary: [], visual: [] },
   highlightPositions: { summary: [], visual: [] },
+  // 「我的理解」：按任务缓存，key 是去掉时间戳的知识点标题
+  pointNotes: { jobId: '', map: {} },
   // 笔记搜索
   search: { query: '', results: [], request: 0 },
   // 从搜索结果跳进笔记后，需要在正文里定位并高亮
@@ -2992,6 +2994,204 @@ function highlightContainer(field) {
 }
 
 /** 把 markdown 渲染进正文，并立刻把已存的划重点贴回去。 */
+/* ---------- 每个知识点下的「我的理解」 ---------- */
+
+// 标题里的时间戳会随重新生成变化，存键时去掉，保证旧笔记还能对上
+function pointKeyOf(heading) {
+  return String(heading.textContent || '')
+    .replace(/[（(][^（）()]*[)）]\s*$/, '')
+    .replace(/^\s*\d+[.、)]\s*/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** 把「知识点详解」下的每个 h3 及其后续内容收成一组。 */
+function collectPointGroups(container) {
+  const children = Array.from(container.children);
+  const groups = [];
+  let inside = false;
+  let current = null;
+  children.forEach((node) => {
+    if (node.tagName === 'H2') {
+      inside = /知识点/.test(node.textContent || '');
+      current = null;
+      return;
+    }
+    if (!inside) {
+      return;
+    }
+    if (node.tagName === 'H3') {
+      current = { heading: node, nodes: [node] };
+      groups.push(current);
+      return;
+    }
+    if (current) {
+      current.nodes.push(node);
+    }
+  });
+  if (groups.length) {
+    return groups;
+  }
+  // 老笔记没有「知识点详解」这一节：退化成「每个 h3 一块」
+  let fallback = null;
+  children.forEach((node) => {
+    if (node.tagName === 'H3') {
+      fallback = { heading: node, nodes: [node] };
+      groups.push(fallback);
+      return;
+    }
+    if (/^H[12]$/.test(node.tagName)) {
+      fallback = null;
+      return;
+    }
+    if (fallback) {
+      fallback.nodes.push(node);
+    }
+  });
+  return groups;
+}
+
+async function loadPointNotes(jobId) {
+  if (!jobId) {
+    return {};
+  }
+  if (state.pointNotes.jobId === jobId) {
+    return state.pointNotes.map;
+  }
+  try {
+    const data = await api(`/api/jobs/${encodeURIComponent(jobId)}/point-notes`);
+    const map = {};
+    (data.notes || []).forEach((item) => {
+      map[item.point_key] = item;
+    });
+    state.pointNotes = { jobId, map };
+    return map;
+  } catch (_error) {
+    // 旧后端没有这个接口时不要打断阅读，按钮照常能点，只是存不下来
+    return {};
+  }
+}
+
+function decoratePointNotes(container, jobId) {
+  const groups = collectPointGroups(container);
+  if (!groups.length) {
+    return;
+  }
+  container.dataset.noteJob = jobId || '';
+  const used = new Map();
+  groups.forEach((group) => {
+    const base = pointKeyOf(group.heading) || '知识点';
+    const seen = (used.get(base) || 0) + 1;
+    used.set(base, seen);
+    const key = seen > 1 ? `${base} ·${seen}` : base;
+
+    const section = document.createElement('section');
+    section.className = 'kp-block';
+    section.dataset.kpKey = key;
+    group.heading.parentNode.insertBefore(section, group.heading);
+    group.nodes.forEach((node) => section.appendChild(node));
+
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'kp-toggle kp-ui';
+    toggle.title = '展开/收起自己写的理解（自动保存）';
+    toggle.setAttribute('aria-expanded', 'false');
+    const label = document.createElement('span');
+    label.textContent = '我的理解';
+    toggle.appendChild(label);
+
+    const panel = document.createElement('div');
+    panel.className = 'kp-panel kp-ui';
+    panel.hidden = true;
+    const head = document.createElement('div');
+    head.className = 'kp-panel-head';
+    const title = document.createElement('span');
+    title.textContent = `我的理解 · ${base}`;
+    const status = document.createElement('span');
+    status.className = 'kp-status';
+    status.dataset.status = 'idle';
+    head.append(title, status);
+
+    const input = document.createElement('textarea');
+    input.className = 'kp-input';
+    input.rows = 3;
+    input.spellcheck = false;
+    input.placeholder = '写下自己的理解、疑问、和已学内容的联系…（停止输入后自动保存）';
+    panel.append(head, input);
+    section.append(toggle, panel);
+
+    let timer = 0;
+    const refreshMark = () => {
+      toggle.classList.toggle('has-note', Boolean(input.value.trim()));
+    };
+    const save = async () => {
+      timer = 0;
+      status.dataset.status = 'saving';
+      try {
+        await api(`/api/jobs/${encodeURIComponent(jobId)}/point-notes`, {
+          method: 'PUT',
+          body: JSON.stringify({ key, content: input.value })
+        });
+        // 同步本地缓存：同一篇笔记重新渲染时（切模块、刷新详情）要能立刻回填，
+        // 否则会读到「第一次打开时还没有内容」的旧缓存，看起来像没保存成功。
+        if (state.pointNotes.jobId !== jobId) {
+          state.pointNotes = { jobId, map: {} };
+        }
+        if (input.value.trim()) {
+          state.pointNotes.map[key] = { point_key: key, content: input.value };
+        } else {
+          delete state.pointNotes.map[key];
+        }
+        refreshMark();
+        status.dataset.status = input.value.trim() ? 'saved' : 'idle';
+      } catch (error) {
+        status.dataset.status = 'error';
+        showToast(error.message || '保存失败，请稍后再试。', 'error');
+      }
+    };
+    input.addEventListener('input', () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(save, 700);
+    });
+    input.addEventListener('blur', () => {
+      if (timer) {
+        window.clearTimeout(timer);
+        save();
+      }
+    });
+    toggle.addEventListener('click', () => {
+      const open = panel.hidden;
+      panel.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+      section.classList.toggle('is-open', open);
+      if (open) {
+        input.focus();
+      }
+    });
+  });
+
+  loadPointNotes(jobId).then((notes) => {
+    // 期间可能已经切到别的笔记，别把内容填错地方
+    if (container.dataset.noteJob !== (jobId || '')) {
+      return;
+    }
+    container.querySelectorAll('.kp-block').forEach((section) => {
+      const saved = notes[section.dataset.kpKey];
+      if (!saved || !saved.content) {
+        return;
+      }
+      const input = section.querySelector('.kp-input');
+      const toggle = section.querySelector('.kp-toggle');
+      if (input && !input.value) {
+        input.value = saved.content;
+      }
+      if (toggle) {
+        toggle.classList.add('has-note');
+      }
+    });
+  });
+}
+
 function renderNoteHtml(field, markdown, jobId) {
   const container = highlightContainer(field);
   if (!container) {
@@ -3004,6 +3204,8 @@ function renderNoteHtml(field, markdown, jobId) {
   } else {
     state.renderedSummaryJob = jobId;
     state.renderedSummary = markdown;
+    // 先搭好「我的理解」的骨架，再贴划重点：贴高亮会遍历文本节点
+    decoratePointNotes(container, jobId);
   }
   applyHighlights(field);
 }
@@ -3066,11 +3268,36 @@ function locateQuote(text, quote, hint) {
  * 跨列表项 / 段落选中时，一个 Range 会捎带 <li>、<p> 这些块级元素，
  * 塞进 <mark> 后列表结构当场散架，文字也会被搬得七零八落。
  */
+/** 「我的理解」的按钮和输入框也在笔记容器里，但它们不是笔记正文：
+    算偏移、贴高亮、搜索定位都要跳过，否则位置会整体错位。 */
+function noteTextWalker(container) {
+  return document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement;
+      if (parent && parent.closest('.kp-ui')) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    }
+  });
+}
+
+function noteText(container) {
+  const walker = noteTextWalker(container);
+  let text = '';
+  let node = walker.nextNode();
+  while (node) {
+    text += node.nodeValue || '';
+    node = walker.nextNode();
+  }
+  return text;
+}
+
 function wrapTextRange(container, start, end, className, dataset) {
   if (!(end > start)) {
     return [];
   }
-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  const walker = noteTextWalker(container);
   const segments = [];
   let offset = 0;
   let node = walker.nextNode();
@@ -3120,7 +3347,7 @@ function applyHighlights(field) {
   unwrapHighlights(container);
   const usable = state.highlights.jobId && state.highlights.jobId === state.selectedId;
   const records = usable ? (state.highlights[field] || []).slice() : [];
-  const text = container.textContent || '';
+  const text = noteText(container);
   const positioned = [];
   let occupied = 0;
   records
@@ -3153,7 +3380,7 @@ function applyHighlights(field) {
 /** 当前选区落在哪块笔记里：返回纯文本偏移，供保存与重新贴回使用。 */
 /** 选区端点 → 正文 textContent 的字符偏移（跨段落时 Range.toString 会多出换行，不能用）。 */
 function textOffsetOfPosition(container, node, offset) {
-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  const walker = noteTextWalker(container);
   if (node.nodeType === Node.TEXT_NODE) {
     let total = 0;
     let current = walker.nextNode();
@@ -3204,7 +3431,7 @@ function currentSelectionContext() {
   if (!container) {
     return null;
   }
-  const text = container.textContent || '';
+  const text = noteText(container);
   let start = textOffsetOfPosition(container, range.startContainer, range.startOffset);
   // 用片段取原文：textContent 拼块级元素时不插换行，和 Range.toString() 的长度会差几个字符
   const quote = range.cloneContents().textContent || '';
@@ -3579,12 +3806,12 @@ function focusSearchTerm(query) {
     return;
   }
   let container = elements.summaryContent;
-  let text = container.textContent || '';
+  let text = noteText(container);
   let index = text.toLowerCase().indexOf(needle.toLowerCase());
   if (index < 0) {
     // 命中词只在课件画面里：展开那一栏再定位
     container = elements.visualContent;
-    text = container.textContent || '';
+    text = noteText(container);
     index = text.toLowerCase().indexOf(needle.toLowerCase());
     if (index >= 0) {
       elements.visualDetails.open = true;

@@ -165,6 +165,19 @@ class Database:
                 "CREATE INDEX IF NOT EXISTS idx_highlights_job "
                 "ON note_highlights(job_id, field)"
             )
+            # 「我的理解」：按知识点标题（去掉时间戳后）存用户自己写的笔记。
+            # 键用标题而不是序号，重新生成后标题不变就能对上。
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS point_notes (
+                    job_id TEXT NOT NULL,
+                    point_key TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (job_id, point_key)
+                )
+                """
+            )
             # 本地用量账本：平台只给余额汇总，看不到单次调用，只能自己记。
             connection.execute(
                 """
@@ -308,6 +321,7 @@ class Database:
                 connection.execute(
                     "DELETE FROM note_highlights WHERE job_id = ?", (job_id,)
                 )
+                connection.execute("DELETE FROM point_notes WHERE job_id = ?", (job_id,))
             return cursor.rowcount > 0
 
     def bump_question_wrong(self, job_id: str, index: int, delta: int = 1) -> int:
@@ -701,6 +715,43 @@ class Database:
                 (int(highlight_id), job_id),
             )
             return cursor.rowcount > 0
+
+    # ---------- 「我的理解」：每个知识点下用户自己写的笔记 ----------
+
+    def list_point_notes(self, job_id: str) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT point_key, content, updated_at FROM point_notes
+                WHERE job_id = ? ORDER BY point_key
+                """,
+                (job_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def save_point_note(self, job_id: str, point_key: str, content: str) -> None:
+        """写一条「我的理解」；内容清空时直接删行，不堆一堆空记录。"""
+        key = (point_key or "").strip()
+        if not key:
+            raise ValueError("知识点标识不能为空。")
+        text = content or ""
+        with self._lock, self._connect() as connection:
+            if not text.strip():
+                connection.execute(
+                    "DELETE FROM point_notes WHERE job_id = ? AND point_key = ?",
+                    (job_id, key),
+                )
+                return
+            connection.execute(
+                """
+                INSERT INTO point_notes (job_id, point_key, content, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(job_id, point_key) DO UPDATE SET
+                    content = excluded.content,
+                    updated_at = excluded.updated_at
+                """,
+                (job_id, key, text, utc_now()),
+            )
 
     # ---------- 搜索笔记 ----------
 

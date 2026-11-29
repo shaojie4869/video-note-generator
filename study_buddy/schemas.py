@@ -66,6 +66,13 @@ class HighlightCreate(BaseModel):
     color: Literal["yellow", "green", "blue", "pink"] = "yellow"
 
 
+class PointNoteUpdate(BaseModel):
+    """「我的理解」：按知识点标题存一段自己写的文字。"""
+
+    key: str = Field(min_length=1, max_length=200)
+    content: str = Field(default="", max_length=20000)
+
+
 class JobUpdate(BaseModel):
     title: str | None = Field(default=None, max_length=120)
     course_id: str | None = None
