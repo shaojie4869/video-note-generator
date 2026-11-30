@@ -37,7 +37,7 @@ class StubTranscriber:
     def __init__(self):
         self.calls = 0
 
-    def transcribe(self, audio_path, model, device, compute_type, progress, event):
+    def transcribe(self, audio_path, model, device, compute_type, progress, event, **kwargs):
         self.calls += 1
         assert audio_path.exists() and audio_path.stat().st_size > 0
         if progress:

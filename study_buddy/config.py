@@ -20,6 +20,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "whisper_model": "small",
     "whisper_device": "cpu",
     "whisper_compute_type": "int8",
+    # CPU 转写线程数：0 = 自动（min(12, 逻辑核数)）。混合架构（P/E 核）开满反而互相抢核，
+    # 实测 12 线程比用满 18 线程更快，所以自动档也要设上限而不是交给推理库自己取满。
+    "whisper_threads": 0,
     "chunk_chars": 14000,
     "frames_enabled": True,
     "frame_interval": 60,
@@ -82,6 +85,7 @@ class SettingsManager:
             "whisper_model",
             "whisper_device",
             "whisper_compute_type",
+            "whisper_threads",
             "chunk_chars",
             "frames_enabled",
             "frame_interval",

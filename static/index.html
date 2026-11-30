@@ -395,6 +395,10 @@
                 <option value="float32">float32</option>
               </select>
             </label>
+            <label class="form-field">转写线程
+              <input id="whisper-threads" class="input" type="number" min="0" max="64" step="1">
+              <span class="field-help">0 = 自动。纯 CPU 转写时不必用满，混合架构机器 12 线程通常最快</span>
+            </label>
             <label class="form-field">分段字数
               <input id="chunk-chars" class="input" type="number" min="4000" max="50000" step="1000" required>
             </label>

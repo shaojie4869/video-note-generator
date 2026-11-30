@@ -396,6 +396,7 @@ class JobManager:
             config["whisper_compute_type"],
             transcribe_progress,
             event,
+            cpu_threads=int(config.get("whisper_threads") or 0),
         )
 
     def _prepare_visual(self, job_id: str, event: threading.Event, video_path: Path | None) -> None:

@@ -103,7 +103,7 @@ function init() {
     'backend-stale', 'text-menu',
     'confirm-dialog', 'confirm-title', 'confirm-message', 'confirm-ok', 'confirm-cancel',
     'general-form', 'frames-enabled', 'frame-interval', 'max-frames', 'deep-refine', 'exam-mode', 'whisper-model',
-    'whisper-device', 'whisper-compute-type', 'chunk-chars', 'save-general', 'general-status',
+    'whisper-device', 'whisper-compute-type', 'whisper-threads', 'chunk-chars', 'save-general', 'general-status',
     'api-form', 'api-configured', 'api-base-url', 'api-model', 'api-vision-model', 'api-reasoning-effort', 'api-key', 'fetch-models', 'models-status', 'model-toggle', 'model-menu', 'vision-toggle', 'vision-menu', 'save-api', 'test-api', 'api-status',
     'system-badge', 'system-summary', 'system-slots',
     'toast-region'
@@ -2673,6 +2673,7 @@ function renderSystemProfile() {
       '当前转写配置',
       `${whisper.model || 'small'} · ${(whisper.device || 'cpu').toUpperCase()}` +
         ` · ${whisper.compute_type || 'int8'}` +
+        (whisper.threads ? ` · ${whisper.threads} 线程` : '') +
         (whisper.cuda_available ? '（CUDA 已就绪）' : '（未启用 CUDA）')
     ]
   ];
@@ -2698,6 +2699,7 @@ function populateConfig(config) {
   setSelectValue(elements.whisperModel, config.whisper_model || 'small');
   setSelectValue(elements.whisperDevice, config.whisper_device || 'cpu');
   setSelectValue(elements.whisperComputeType, config.whisper_compute_type || 'int8');
+  elements.whisperThreads.value = Number(config.whisper_threads || 0);
   elements.chunkChars.value = config.chunk_chars || 14000;
 
   const apiConfig = config.api || {};
@@ -2751,6 +2753,7 @@ function saveGeneralSettings(event) {
     whisper_model: elements.whisperModel.value,
     whisper_device: elements.whisperDevice.value,
     whisper_compute_type: elements.whisperComputeType.value,
+    whisper_threads: Math.max(0, Number(elements.whisperThreads.value) || 0),
     chunk_chars: Number(elements.chunkChars.value),
     frames_enabled: elements.framesEnabled.checked,
     frame_interval: Number(elements.frameInterval.value),

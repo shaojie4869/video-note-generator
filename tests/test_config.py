@@ -75,6 +75,15 @@ def test_quality_settings_default_and_roundtrip(tmp_path, monkeypatch):
     assert config["exam_mode"] is False
 
 
+def test_whisper_threads_default_and_roundtrip(tmp_path, monkeypatch):
+    settings, _ = make_settings(tmp_path, monkeypatch)
+    # 0 = 自动，不能默认写死某个核数：换机器就错。
+    assert settings.get()["whisper_threads"] == 0
+
+    settings.update_general({"whisper_threads": 12})
+    assert settings.get()["whisper_threads"] == 12
+
+
 def test_reasoning_effort_default_and_validation(tmp_path, monkeypatch):
     settings, _ = make_settings(tmp_path, monkeypatch)
     assert settings.get()["api"]["reasoning_effort"] == "low"

@@ -22,6 +22,7 @@ from study_buddy.build_info import build_id
 from study_buddy.errors import ProviderError
 from study_buddy.hardware import profile as hardware_profile
 from study_buddy.jobs import JobManager
+from study_buddy.transcription import resolve_cpu_threads
 from study_buddy.schemas import (
     ApiSettings,
     BatchJobCreate,
@@ -387,6 +388,8 @@ def system_profile() -> dict:
             "model": config.get("whisper_model", "small"),
             "device": config.get("whisper_device", "cpu"),
             "compute_type": config.get("whisper_compute_type", "int8"),
+            # 实际生效的线程数（0 表示自动），让用户能确认设置真的用上了。
+            "threads": resolve_cpu_threads(config.get("whisper_threads") or 0),
             "cuda_available": cuda,
         },
     }

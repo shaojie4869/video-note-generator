@@ -9,6 +9,7 @@ class GeneralSettings(BaseModel):
     whisper_model: str | None = None
     whisper_device: Literal["cpu", "cuda", "auto"] | None = None
     whisper_compute_type: str | None = None
+    whisper_threads: int | None = Field(default=None, ge=0, le=64)
     chunk_chars: int | None = Field(default=None, ge=4000, le=50000)
     frames_enabled: bool | None = None
     frame_interval: int | None = Field(default=None, ge=5, le=600)

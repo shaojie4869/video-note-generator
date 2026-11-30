@@ -80,19 +80,33 @@ class TranscriptionError(Exception):
     pass
 
 
+# CPU 转写线程上限。混合架构（P 核 + E 核）上开满逻辑核会互相抢核，
+# 实测 12 线程反而比用满 18 线程快，所以自动档也要封顶。
+MAX_CPU_THREADS = 12
+
+
+def resolve_cpu_threads(configured: int | None) -> int:
+    """0 或空表示自动：min(12, 逻辑核数)。"""
+    if configured and int(configured) > 0:
+        return max(1, min(64, int(configured)))
+    return max(1, min(MAX_CPU_THREADS, os.cpu_count() or 4))
+
+
 class Transcriber:
     def __init__(self) -> None:
-        self._models: dict[tuple[str, str, str], object] = {}
+        # 缓存键带线程数：同一份权重换线程数需要重建实例，否则改了设置不生效。
+        self._models: dict[tuple[str, str, str, int], object] = {}
         self._lock = threading.Lock()
         # 转写吃满 CPU/GPU，多个任务同时转写会互相抢核反而更慢，这里串行化。
         self._run_lock = threading.Lock()
 
-    def _load_model(self, model_name: str, device: str, compute_type: str):
+    def _load_model(self, model_name: str, device: str, compute_type: str, cpu_threads: int = 0):
         """加载并缓存模型；CUDA 不可用时自动降级到 CPU，不让整单失败。"""
         from faster_whisper import WhisperModel
 
+        threads = resolve_cpu_threads(cpu_threads)
         with self._lock:
-            cached = self._models.get((model_name, device, compute_type))
+            cached = self._models.get((model_name, device, compute_type, threads))
             if cached is not None:
                 return cached
 
@@ -106,28 +120,29 @@ class Transcriber:
             if target_device == "cuda" and not cuda_available():
                 logger.info("CUDA 不可用，转写改用 CPU/int8")
                 target_device, target_type = "cpu", "int8"
-                cached = self._models.get((model_name, target_device, target_type))
-                if cached is not None:
-                    self._models[(model_name, device, compute_type)] = cached
-                    return cached
+
+            def load(dev: str, ctype: str):
+                key = (model_name, dev, ctype, threads)
+                existing = self._models.get(key)
+                if existing is not None:
+                    return existing
+                # cpu_threads 只对 CPU 推理有意义；GPU 上传 0 由运行时决定。
+                extra = {"cpu_threads": threads} if dev == "cpu" else {}
+                model = WhisperModel(model_name, device=dev, compute_type=ctype, **extra)
+                entry = (model, dev)
+                self._models[key] = entry
+                return entry
 
             try:
-                model = WhisperModel(model_name, device=target_device, compute_type=target_type)
+                entry = load(target_device, target_type)
             except Exception:
                 if target_device != "cuda":
                     raise
                 logger.warning("CUDA 模型加载失败，回退 CPU/int8", exc_info=True)
-                target_device, target_type = "cpu", "int8"
-                cached = self._models.get((model_name, target_device, target_type))
-                if cached is not None:
-                    self._models[(model_name, device, compute_type)] = cached
-                    return cached
-                model = WhisperModel(model_name, device=target_device, compute_type=target_type)
+                entry = load("cpu", "int8")
 
-            entry = (model, target_device)
-            self._models[(model_name, target_device, target_type)] = entry
             # 请求的组合也指向同一个实例，避免下次重复加载与重复试错。
-            self._models[(model_name, device, compute_type)] = entry
+            self._models[(model_name, device, compute_type, threads)] = entry
             return entry
 
     def transcribe(
@@ -138,6 +153,8 @@ class Transcriber:
         compute_type: str,
         progress: Callable[[int], None] | None = None,
         cancelled: threading.Event | None = None,
+        *,
+        cpu_threads: int = 0,
     ) -> str:
         try:
             from faster_whisper import WhisperModel  # noqa: F401  仅用于提前暴露缺依赖
@@ -146,8 +163,13 @@ class Transcriber:
 
         try:
             with self._run_lock:
-                model, actual_device = self._load_model(model_name, device, compute_type)
-                logger.info("开始转写：模型 %s，设备 %s", model_name, actual_device)
+                model, actual_device = self._load_model(model_name, device, compute_type, cpu_threads)
+                logger.info(
+                    "开始转写：模型 %s，设备 %s，线程 %s",
+                    model_name,
+                    actual_device,
+                    resolve_cpu_threads(cpu_threads) if actual_device == "cpu" else "N/A",
+                )
                 segments, info = model.transcribe(
                     str(audio_path),
                     language="zh",
