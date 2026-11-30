@@ -60,7 +60,7 @@ def test_frame_settings_roundtrip(tmp_path, monkeypatch):
     assert config["frames_enabled"] is False
     assert config["frame_interval"] == 30
     assert config["max_frames"] == 12
-    assert config["api"]["vision_model"] == "glm-4v-flash"
+    assert config["api"]["vision_model"] == "glm-5.3-flash"
 
 
 def test_quality_settings_default_and_roundtrip(tmp_path, monkeypatch):

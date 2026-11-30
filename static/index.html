@@ -427,7 +427,7 @@
         <div class="settings-section-heading">
           <div>
             <h3 id="api-settings-heading">API 配置</h3>
-            <p>连接 OpenAI 兼容的模型服务。推荐智谱：Base URL 填 <code>https://open.bigmodel.cn/api/paas/v4</code>，文本模型填 <code>glm-5.3-flash</code>（新用户赠送额度），视觉模型填 <code>glm-4v-flash</code>（免费）。</p>
+            <p>连接 OpenAI 兼容的模型服务。推荐智谱：Base URL 填 <code>https://open.bigmodel.cn/api/paas/v4</code>，文本模型和视觉模型都填 <code>glm-5.3-flash</code>（同一个模型既能写笔记也能读图，新用户赠送额度）。模型名以你账号里实际可用的为准，点输入框右侧 ▾ 可以拉取并实测。</p>
           </div>
           <span id="api-configured" class="config-badge">未配置</span>
         </div>
@@ -447,7 +447,7 @@
           <div class="form-grid">
             <label class="form-field">视觉模型名称（用于读取课件画面）
               <span class="combo">
-                <input id="api-vision-model" class="input combo-input" type="text" placeholder="glm-4v-flash" autocomplete="off">
+                <input id="api-vision-model" class="input combo-input" type="text" placeholder="glm-5.3-flash" autocomplete="off">
                 <button id="vision-toggle" class="combo-toggle" type="button" aria-label="展开可选视觉模型" aria-expanded="false">▾</button>
                 <ul id="vision-menu" class="combo-menu" role="listbox" aria-label="可选视觉模型" hidden></ul>
               </span>

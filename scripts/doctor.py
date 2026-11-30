@@ -175,6 +175,22 @@ def check_config() -> None:
             + ("已保存 Key" if api.get("api_configured") else "未保存 Key，生成笔记会失败"),
         )
         line(OK, "转写设置", f"{config.get('whisper_model')} / {config.get('whisper_device')} / {config.get('whisper_compute_type')}")
+
+        from study_buddy.transcription import resolve_cpu_threads
+
+        configured = int(config.get("whisper_threads") or 0)
+        line(
+            OK,
+            "转写线程",
+            f"{resolve_cpu_threads(configured)} 线程"
+            + ("（自动，上限 12）" if configured <= 0 else "（手动指定）"),
+        )
+        vision = api.get("vision_model") or ""
+        line(
+            OK if vision else WARN,
+            "视觉模型",
+            vision or "没填，课件画面会被跳过（不影响笔记正文）",
+        )
         probe = DATA_DIR / ".doctor_probe"
         probe.write_text("ok", encoding="utf-8")
         probe.unlink()

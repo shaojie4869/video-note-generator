@@ -386,7 +386,7 @@ def system_profile() -> dict:
         "max_batch": profile.max_batch,
         "whisper": {
             "model": config.get("whisper_model", "small"),
-            "device": config.get("whisper_device", "cpu"),
+            "device": config.get("whisper_device", "auto"),
             "compute_type": config.get("whisper_compute_type", "int8"),
             # 实际生效的线程数（0 表示自动），让用户能确认设置真的用上了。
             "threads": resolve_cpu_threads(config.get("whisper_threads") or 0),

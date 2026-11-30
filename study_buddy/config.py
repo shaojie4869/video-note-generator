@@ -18,7 +18,10 @@ KEYRING_SERVICE = "StudyVideoSummary"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "whisper_model": "small",
-    "whisper_device": "cpu",
+    # 默认「自动」而不是 cpu：有可用的 N 卡就上 GPU，没有自动退回 CPU。
+    # 写成 cpu 会让有显卡的人白等（40 分钟课 CPU 要 10 分钟，GPU 约 2 分钟），
+    # 而他们大多不会主动去改这一项。自动档在 cuda 不可用时本来就会回退，没有风险。
+    "whisper_device": "auto",
     "whisper_compute_type": "int8",
     # CPU 转写线程数：0 = 自动（min(12, 逻辑核数)）。混合架构（P/E 核）开满反而互相抢核，
     # 实测 12 线程比用满 18 线程更快，所以自动档也要设上限而不是交给推理库自己取满。
@@ -29,7 +32,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "max_frames": 24,
     "deep_refine": True,
     "exam_mode": True,
-    "api": {"base_url": "", "model": "", "vision_model": "glm-4v-flash", "reasoning_effort": "low"},
+    # 视觉模型默认值要和 README 里推荐的模型一致：指向一个已下线的模型，
+    # 新用户第一次生成笔记就会拿到 model not found，还会以为是自己 Key 的问题。
+    "api": {"base_url": "", "model": "", "vision_model": "glm-5.3-flash", "reasoning_effort": "low"},
 }
 
 

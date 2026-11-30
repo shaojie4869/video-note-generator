@@ -2697,7 +2697,7 @@ function populateConfig(config) {
   elements.deepRefine.checked = config.deep_refine !== false;
   elements.examMode.checked = config.exam_mode !== false;
   setSelectValue(elements.whisperModel, config.whisper_model || 'small');
-  setSelectValue(elements.whisperDevice, config.whisper_device || 'cpu');
+  setSelectValue(elements.whisperDevice, config.whisper_device || 'auto');
   setSelectValue(elements.whisperComputeType, config.whisper_compute_type || 'int8');
   elements.whisperThreads.value = Number(config.whisper_threads || 0);
   elements.chunkChars.value = config.chunk_chars || 14000;
@@ -2705,7 +2705,7 @@ function populateConfig(config) {
   const apiConfig = config.api || {};
   elements.apiBaseUrl.value = apiConfig.base_url || '';
   elements.apiModel.value = apiConfig.model || '';
-  elements.apiVisionModel.value = apiConfig.vision_model || 'glm-4v-flash';
+  elements.apiVisionModel.value = apiConfig.vision_model || 'glm-5.3-flash';
   setSelectValue(elements.apiReasoningEffort, apiConfig.reasoning_effort || 'low');
   elements.apiKey.value = '';
   elements.generalStatus.textContent = '';
@@ -4228,7 +4228,7 @@ async function loadVisionOptions({ announce = false } = {}) {
       showToast(
         state.visionModels.length
           ? `有 ${state.visionModels.length} 个模型支持读图，已列在下拉里。`
-          : '没有探测到支持读图的模型，请手动填写（如 glm-4v-flash）。',
+          : '没有探测到支持读图的模型，请手动填写（如 glm-5.3-flash）。',
         state.visionModels.length ? 'success' : 'info'
       );
     }
