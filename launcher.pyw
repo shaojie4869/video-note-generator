@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import json
 import subprocess
+import sys
 import time
 import urllib.request
 import webbrowser
@@ -25,7 +26,11 @@ def bind_app_identity() -> None:
     from study_buddy.app_identity import bind_process, register
 
     bind_process()
+    # 别人可能用别的虚拟环境名；找不到约定路径就用当前解释器，
+    # 否则注册表里的「重新启动」命令会指向一个不存在的 exe。
     pythonw = BASE_DIR / ".venv" / "Scripts" / "pythonw.exe"
+    if not pythonw.exists():
+        pythonw = Path(sys.executable)
     register(ICON, BASE_DIR / "launcher.pyw", pythonw)
 
 

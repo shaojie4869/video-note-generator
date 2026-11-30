@@ -63,6 +63,37 @@ pip install -r requirements.txt
 > 这一步会创建桌面和开始菜单快捷方式，并把应用标识（AppUserModelID）与 `assets/icon.ico` 绑定。
 > 启动器每次启动也会自动补写这份注册表，所以换目录后重跑一次即可。
 
+## 换一台电脑 / 发给同学
+
+**仓库里只有源码，不包含任何人的本机状态。** `.venv/` 和 `data/` 都在 `.gitignore` 里：`data/` 存的是历史库、转写缓存和配置，`config.json` 里的默认值是 `whisper_device = cpu`、`compute_type = int8`，显卡是启动时现场探测（`study_buddy/hardware.py`），所以**不会继承原作者的高配设置**。
+
+对方拿到代码后按三步走：
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+
+# 环境自检：把「哪一步没配好」直接指出来（只读，不下载模型、不调 API）
+.venv\Scripts\python.exe scripts\doctor.py
+```
+
+自检会逐项报告：Python 版本与位数、虚拟环境、依赖包、ffmpeg、WebView2 运行时、CPU/内存/显卡、CUDA 是否真的可用、模型下载源与已下载的模型、API 是否已配置、数据目录是否可写。**出问题就把这段输出发回来最快**。
+
+常见症状对照：
+
+| 现象 | 原因与处理 |
+|---|---|
+| 双击图标没反应、闪退 | 依赖没装全或 Python 版本不对（要 3.10–3.13，推荐 3.12；3.14 部分包还没有预编译轮子）。用命令行跑 `.venv\Scripts\python.exe launcher.pyw` 能看到真实报错 |
+| 没有窗口，但浏览器打开了页面 | 缺 WebView2 运行时（Win10 精简版常见）。装一下 Edge WebView2 Runtime 即可，不装也能用浏览器访问 |
+| 转写报「本地转写组件未安装」 | `faster-whisper` 没装成功，重跑 `pip install -r requirements.txt` |
+| 长时间停在「正在本地转写（首次需下载模型）」 | 在下载模型：`turbo` 约 1.5 GB。默认已指向国内镜像 `hf-mirror.com`，网络差时挂代理再试 |
+| 转写正常，笔记一直失败 | 设置页没填 API Key / 余额不足 / 触发限流。限流（429）现在会自动退避重试 |
+| 有显卡但转写还是慢 | 没装 `requirements.txt` 里注释掉的 `nvidia-cublas-cu12`、`nvidia-cudnn-cu12`，或不是 N 卡。不影响功能 |
+| B 站视频下载失败 | 需要能正常访问 bilibili；链接带分 P 时确认选中了具体那一集 |
+
+> 不要把自己的整个项目文件夹压缩发给别人：那会把 `history.db`（里面是你的笔记和错题）、`data/cache`（可能几十 GB）一起带过去，而且对方还得手动删。直接给仓库地址，或打包时排除 `data/`、`.venv/`。
+
 ## 配置
 
 首次启动后点右上角「设置」：
@@ -100,6 +131,7 @@ data/
 app.py                  FastAPI 本地服务与静态页
 launcher.pyw            桌面启动器（起服务 + pywebview 窗口 + 任务栏图标）
 scripts/
+├─ doctor.py            环境自检（换机部署后先跑这个）
 ├─ make_shortcut.py     创建/修复桌面与开始菜单快捷方式（含任务栏图标标识）
 └─ make_round_icon.py   从原图生成圆角图标
 study_buddy/
