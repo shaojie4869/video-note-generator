@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import math
 import re
 import subprocess
@@ -15,6 +16,8 @@ from urllib.parse import urlparse
 import imageio_ffmpeg
 
 from .config import CACHE_DIR
+
+logger = logging.getLogger(__name__)
 
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".flv", ".wmv", ".m4v", ".webm", ".ts"}
 MEDIA_EXTENSIONS = VIDEO_EXTENSIONS | {".m4a", ".mp3", ".wav", ".opus", ".aac", ".flac"}
@@ -30,6 +33,8 @@ class PreparedSource:
     media_path: Path | None
     transcript: str = ""
     transcript_origin: str = ""
+    # 降级提示（例如字幕拿到了、视频没下到，于是跳过课件画面），由调用方决定怎么告知用户。
+    warning: str = ""
 
 
 def validate_local_video(path_value: str) -> Path:
@@ -217,6 +222,22 @@ def extract_keyframes(
     return [frame for frame in frames if frame.stat().st_size > 0][:cap]
 
 
+def _error_detail(exc: Exception, limit: int = 200) -> str:
+    """取异常里最能说明问题的一行，供界面直接展示。
+
+    yt-dlp 的 DownloadError 常是多行（ERROR: xxx 后面跟一堆堆栈与提示），
+    整段塞进界面既看不懂也盖住了真正的原因，这里只留关键那一行。
+    """
+    text = str(exc).strip() or exc.__class__.__name__
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for line in lines:
+        if line.upper().startswith("ERROR:"):
+            stripped = line[6:].strip()
+            if stripped:
+                return stripped[:limit]
+    return (lines[0] if lines else exc.__class__.__name__)[:limit]
+
+
 def _friendly_ytdlp_hint(exc: Exception) -> str | None:
     """把 yt-dlp 的英文报错翻译成用户能动手解决的话。
 
@@ -327,60 +348,116 @@ class BilibiliClient:
         except Exception as exc:
             hint = _friendly_ytdlp_hint(exc)
             raise SourceError(hint or f"读取 B站视频失败：{exc}") from exc
+        warning = ""
         try:
-            download_options = self._options()
-            if want_video:
-                download_options.update(
-                    {
-                        "noplaylist": not is_playlist,
-                        # B 站只提供「纯视频流 + 纯音频流」，没有合体的 progressive 格式。
-                        # 而 yt-dlp 的 worst 语义是「同时含音视频的最差格式」，在这些站上匹配为空，
-                        # 会报 Requested format is not available。所以这里必须用 worstvideo+worstaudio，
-                        # 末尾的 worst 只作为其它站点（确有合体格式）的兜底。
-                        "format": (
-                            "worstvideo[height<=480]+worstaudio/"
-                            "worstvideo[height<=480]+bestaudio/"
-                            "worstvideo+worstaudio/"
-                            "worstvideo+bestaudio/"
-                            "worst[height<=480]/worst"
-                        ),
-                        "merge_output_format": "mp4",
-                        "outtmpl": str(work_dir / "video.%(ext)s"),
-                        "overwrites": True,
-                    }
-                )
-            else:
-                download_options.update(
-                    {
-                        "noplaylist": not is_playlist,
-                        "format": "bestaudio/best",
-                        "outtmpl": str(work_dir / "audio.%(ext)s"),
-                        "overwrites": True,
-                    }
-                )
-            if is_playlist:
-                download_options["playlist_items"] = str(entry_index + 1)
-                download_url = url
-            else:
-                download_url = selected_url
-            with yt_dlp.YoutubeDL(download_options) as ydl:
-                ydl.download([download_url])
+            media_path = self._download(work_dir, url, selected_url, is_playlist, entry_index, want_video)
         except Exception as exc:
-            kind = "视频" if want_video else "音频"
+            detail = _error_detail(exc)
             hint = _friendly_ytdlp_hint(exc)
-            raise SourceError(hint or f"该视频没有可用字幕，{kind}获取也失败：{exc}") from exc
-        wanted = VIDEO_EXTENSIONS if want_video else MEDIA_EXTENSIONS
-        media_files = [
-            path for path in work_dir.iterdir() if path.suffix.lower() in wanted and path.stat().st_size > 0
-        ]
-        if not media_files:
-            kind = "视频" if want_video else "音频"
-            raise SourceError(f"未找到可处理的{kind}文件。")
-        media_path = max(media_files, key=lambda p: p.stat().st_mtime)
+            if subtitle:
+                # 字幕已经拿到，下载视频只是为了截课件画面。截帧是补充材料，
+                # 不该让几分钟的转写和整份笔记跟着一起失败。
+                logger.warning("视频下载失败，跳过课件画面：%s", detail)
+                return PreparedSource(
+                    title=title,
+                    media_path=None,
+                    transcript=subtitle,
+                    transcript_origin="subtitle",
+                    warning="视频下载失败，本次跳过课件画面识别。",
+                )
+            if want_video:
+                # 视频流不可用（清晰度受限、合并失败等）时退回纯音频：
+                # 转写只需要声音，画面识别失败本来就不该让整单失败。
+                logger.warning("视频下载失败，退回纯音频：%s", detail)
+                try:
+                    media_path = self._download(
+                        work_dir, url, selected_url, is_playlist, entry_index, want_video=False
+                    )
+                except Exception as audio_exc:
+                    audio_detail = _error_detail(audio_exc)
+                    audio_hint = _friendly_ytdlp_hint(audio_exc)
+                    if audio_hint:
+                        raise SourceError(f"{audio_hint}（下载细节：{audio_detail}）") from audio_exc
+                    raise SourceError(f"音频下载失败：{audio_detail}") from audio_exc
+                warning = "视频流下载失败，已退回纯音频转写，本次跳过课件画面识别。"
+            else:
+                if hint:
+                    raise SourceError(f"{hint}（下载细节：{detail}）") from exc
+                raise SourceError(f"音频下载失败：{detail}") from exc
         if subtitle:
             # 有字幕时以字幕为转写内容，同时保留下载的视频用于截取画面。
-            return PreparedSource(title=title, media_path=media_path, transcript=subtitle, transcript_origin="subtitle")
-        return PreparedSource(title=title, media_path=media_path)
+            return PreparedSource(
+                title=title,
+                media_path=media_path,
+                transcript=subtitle,
+                transcript_origin="subtitle",
+                warning=warning,
+            )
+        return PreparedSource(title=title, media_path=media_path, warning=warning)
+
+    @staticmethod
+    def _format_attempts(want_video: bool) -> list[str]:
+        """下载的格式优先级：先按低带宽拿，失败再换更宽松的格式兜底。"""
+        if want_video:
+            return [
+                # B 站只提供「纯视频流 + 纯音频流」，没有合体的 progressive 格式。
+                # 而 yt-dlp 的 worst 语义是「同时含音视频的最差格式」，在这些站上匹配为空，
+                # 会报 Requested format is not available。所以这里必须用 worstvideo+worstaudio，
+                # 末尾的 worst 只作为其它站点（确有合体格式）的兜底。
+                "worstvideo[height<=480]+worstaudio/worstvideo[height<=480]+bestaudio/"
+                "worstvideo+worstaudio/worstvideo+bestaudio/worst[height<=480]/worst",
+                # 兜底：不限制清晰度，只求拿得到一条能截帧的流。
+                "worstvideo*+worstaudio/worst",
+            ]
+        return [
+            # bestaudio 是纯音频流；部分站点只给合体格式，用 best 兜底。
+            "bestaudio/best",
+            "bestaudio*/best/worst",
+        ]
+
+    def _download(
+        self,
+        work_dir: Path,
+        url: str,
+        selected_url: str,
+        is_playlist: bool,
+        entry_index: int,
+        want_video: bool,
+    ) -> Path:
+        """按格式优先级下载，返回真正落盘且非空的媒体文件。"""
+        import yt_dlp
+
+        download_url = url if is_playlist else selected_url
+        wanted = VIDEO_EXTENSIONS if want_video else MEDIA_EXTENSIONS
+        last_error: Exception | None = None
+        for format_spec in self._format_attempts(want_video):
+            options = self._options()
+            options.update(
+                {
+                    "noplaylist": not is_playlist,
+                    "format": format_spec,
+                    "outtmpl": str(work_dir / ("video.%(ext)s" if want_video else "audio.%(ext)s")),
+                    "overwrites": True,
+                }
+            )
+            if want_video:
+                options["merge_output_format"] = "mp4"
+            if is_playlist:
+                options["playlist_items"] = str(entry_index + 1)
+            try:
+                with yt_dlp.YoutubeDL(options) as ydl:
+                    ydl.download([download_url])
+            except Exception as exc:  # 换下一个格式再试，失败原因留给最后一次抛出
+                last_error = exc
+                logger.info("下载失败（format=%s）：%s", format_spec, _error_detail(exc))
+                continue
+            media_files = [
+                path for path in work_dir.iterdir() if path.suffix.lower() in wanted and path.stat().st_size > 0
+            ]
+            if media_files:
+                return max(media_files, key=lambda p: p.stat().st_mtime)
+            last_error = SourceError("下载已完成但没有找到可处理的文件。")
+        raise last_error or SourceError("下载失败。")
 
     def _read_available_subtitle(self, ydl: Any, info: dict[str, Any]) -> str:
         groups = [info.get("subtitles") or {}, info.get("automatic_captions") or {}]

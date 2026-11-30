@@ -354,6 +354,8 @@ class JobManager:
                 job["source_ref"], job["entry_index"], job_id, want_video=frames_enabled
             )
             self.db.update_job(job_id, title=prepared.title)
+            if prepared.warning:
+                logger.warning("%s", prepared.warning)
             if frames_enabled and prepared.media_path and prepared.media_path.suffix.lower() in {
                 ".mp4", ".mkv", ".mov", ".avi", ".flv", ".wmv", ".m4v", ".webm", ".ts"
             }:

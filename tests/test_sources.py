@@ -34,6 +34,74 @@ def test_reject_non_bilibili_urls(url):
         validate_bilibili_url(url)
 
 
+class _FakeYDL:
+    """替身：只提供 prepare 解析阶段用到的那几个方法，避免测试真的联网。"""
+
+    def __init__(self, options=None):
+        self.options = options or {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return False
+
+    def extract_info(self, url, download=False):
+        return {"title": "测试课程", "formats": [], "webpage_url": url}
+
+    def urlopen(self, url):  # pragma: no cover - 走不到字幕分支
+        raise AssertionError("测试不应真的请求字幕")
+
+
+def _patch_prepare(monkeypatch, tmp_path, subtitle=""):
+    import study_buddy.sources as sources
+
+    monkeypatch.setattr(sources, "CACHE_DIR", tmp_path)
+    monkeypatch.setitem(__import__("sys").modules, "yt_dlp", type("M", (), {"YoutubeDL": _FakeYDL}))
+    monkeypatch.setattr(
+        sources.BilibiliClient, "_read_available_subtitle", lambda self, ydl, info: subtitle
+    )
+
+
+def test_error_detail_keeps_key_line_only():
+    from study_buddy.sources import _error_detail
+
+    exc = Exception("ERROR: [bilibili] BV1xx: Unable to download webpage\n  堆栈第一行\n  堆栈第二行")
+    assert _error_detail(exc) == "[bilibili] BV1xx: Unable to download webpage"
+
+
+def test_download_failure_message_does_not_blame_subtitles(monkeypatch, tmp_path):
+    from study_buddy.sources import BilibiliClient, SourceError
+
+    _patch_prepare(monkeypatch, tmp_path, subtitle="")
+
+    def boom(self, *args, **kwargs):
+        raise Exception("ERROR: unable to download video data: HTTP Error 403")
+
+    monkeypatch.setattr(BilibiliClient, "_download", boom)
+    with pytest.raises(SourceError) as excinfo:
+        BilibiliClient().prepare("https://www.bilibili.com/video/BV1xx", 0, "job1")
+    message = str(excinfo.value)
+    assert "音频下载失败" in message
+    assert "403" in message
+    assert "字幕" not in message
+
+
+def test_video_download_failure_still_delivers_subtitle(monkeypatch, tmp_path):
+    from study_buddy.sources import BilibiliClient
+
+    _patch_prepare(monkeypatch, tmp_path, subtitle="[00:00:01] 第一章")
+
+    def boom(self, *args, **kwargs):
+        raise Exception("ERROR: unable to download video data: HTTP Error 403")
+
+    monkeypatch.setattr(BilibiliClient, "_download", boom)
+    prepared = BilibiliClient().prepare("https://www.bilibili.com/video/BV1xx", 0, "job1", want_video=True)
+    assert prepared.transcript == "[00:00:01] 第一章"
+    assert prepared.media_path is None
+    assert "跳过课件画面" in prepared.warning
+
+
 def test_extract_keyframes_from_generated_video(tmp_path):
     import subprocess
 
