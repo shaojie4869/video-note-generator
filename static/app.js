@@ -1572,7 +1572,12 @@ function openCourseMenu(anchor) {
     fragment.appendChild(hint);
 
     // 二次确认：菜单原地换成确认项，避免手滑直接删掉
-    remove.addEventListener('click', () => {
+    remove.addEventListener('click', (event) => {
+      // 必须阻止冒泡：被点的这个按钮马上就要从 DOM 里换掉，
+      // 冒泡到 document 时 cardMenu.contains(event.target) 会变成 false，
+      // 「点菜单外面就关」的逻辑会立刻把刚生成的确认菜单关掉，
+      // 表现就是点了「删除课程」毫无反应。
+      event.stopPropagation();
       const confirmFragment = document.createDocumentFragment();
       const tip = document.createElement('div');
       tip.className = 'card-menu-hint';
@@ -2382,7 +2387,13 @@ function setupTextMenu() {
     if (!elements.textMenu.hidden && !elements.textMenu.contains(event.target)) {
       closeTextMenu();
     }
-    if (!elements.cardMenu.hidden && !elements.cardMenu.contains(event.target)) {
+    if (
+      !elements.cardMenu.hidden &&
+      event.target.isConnected &&
+      !elements.cardMenu.contains(event.target)
+    ) {
+      // isConnected：点击的可能是刚被换掉的旧菜单项，此时它已不在文档里，
+      // 不能用 contains 判断，否则会把原地重建的菜单当成「点了外面」关掉。
       closeNoteMenu();
     }
   });
