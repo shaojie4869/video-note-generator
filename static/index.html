@@ -111,7 +111,8 @@
       </section>
 
         <div class="workspace">
-      <aside class="card history-card" aria-labelledby="course-heading">
+      <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+      <aside id="course-panel" class="card history-card" aria-labelledby="course-heading">
         <div class="card-header">
           <div class="history-title-row">
             <h2 id="course-heading">课程</h2>
@@ -136,9 +137,12 @@
       </aside>
 
       <section class="card detail-card" aria-labelledby="detail-heading">
+        <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-controls="course-panel" aria-expanded="false">
+          <span aria-hidden="true">☰</span> 课程
+        </button>
         <div id="job-empty" class="empty-state">
           <div class="empty-illustration" aria-hidden="true"></div>
-          <h2 id="detail-heading">从左侧选一门课，或在上方新建任务</h2>
+          <h2 id="detail-heading">选一门课查看笔记，或在上方新建任务</h2>
           <p>生成的笔记会自动归档到课程；识别不出课程的视频会放进「杂项」。</p>
         </div>
 

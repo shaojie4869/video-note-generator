@@ -89,6 +89,7 @@ function init() {
     'bilibili-url', 'bilibili-info-button', 'bilibili-result', 'bilibili-title', 'bilibili-count',
     'bilibili-entries', 'bilibili-select-all', 'bilibili-clear',
     'source-hint', 'start-button', 'course-count', 'course-refresh-status', 'course-empty', 'course-list',
+    'sidebar-toggle', 'sidebar-backdrop', 'course-panel',
     'course-select', 'course-new', 'course-hint', 'records-open', 'records-entry-meta',
     'course-view', 'course-title', 'course-meta', 'course-more', 'course-active', 'course-notes', 'course-notes-empty',
     'records-view', 'records-meta', 'records-list', 'usage-badge', 'card-menu',
@@ -197,6 +198,11 @@ function bindEvents() {
     event.stopPropagation();
     openCourseMenu(elements.courseMore);
   });
+  elements.sidebarToggle.addEventListener('click', (event) => {
+    event.stopPropagation();
+    setSidebar(!document.body.classList.contains('sidebar-open'));
+  });
+  elements.sidebarBackdrop.addEventListener('click', closeSidebar);
   elements.jobBack.addEventListener('click', goBackFromJob);
   elements.prevNote.addEventListener('click', () => stepNote(-1));
   elements.nextNote.addEventListener('click', () => stepNote(1));
@@ -1134,6 +1140,7 @@ function renderCourses() {
 }
 
 async function openCourse(courseId) {
+  closeSidebar();
   state.currentCourseId = courseId;
   state.selectedId = null;
   state.currentJob = null;
@@ -1333,6 +1340,7 @@ function noteCard(note) {
 }
 
 function openNote(jobId) {
+  closeSidebar();
   state.selectedId = jobId;
   state.currentModule = '';
   state.renderedSummaryJob = '';
@@ -1491,6 +1499,25 @@ async function openRecord(job) {
 function closeNoteMenu() {
   elements.cardMenu.hidden = true;
   state.noteMenuJobId = '';
+}
+
+// 半屏（窄窗口）时课程栏让位给正文，改成「☰ 课程」打开的抽屉。
+const NARROW_LAYOUT = '(max-width: 1080px)';
+
+function isNarrowLayout() {
+  return window.matchMedia(NARROW_LAYOUT).matches;
+}
+
+function setSidebar(open) {
+  const shouldOpen = Boolean(open) && isNarrowLayout();
+  document.body.classList.toggle('sidebar-open', shouldOpen);
+  elements.sidebarToggle.setAttribute('aria-expanded', String(shouldOpen));
+}
+
+function closeSidebar() {
+  if (document.body.classList.contains('sidebar-open')) {
+    setSidebar(false);
+  }
 }
 
 function menuItem(text, action) {
@@ -2401,6 +2428,7 @@ function setupTextMenu() {
     if (event.key === 'Escape') {
       closeTextMenu();
       closeNoteMenu();
+      closeSidebar();
     }
   });
   window.addEventListener(
@@ -2424,6 +2452,10 @@ function setupTextMenu() {
   window.addEventListener('resize', () => {
     closeTextMenu();
     closeNoteMenu();
+    // 窗口拉宽后不再适用抽屉模式，别让课程栏停在浮层状态
+    if (!isNarrowLayout()) {
+      closeSidebar();
+    }
   });
   elements.textMenu.addEventListener('click', handleTextMenuClick);
 }

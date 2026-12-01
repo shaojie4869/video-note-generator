@@ -777,6 +777,12 @@ select.input {
   gap: 22px;
 }
 
+/* 窄窗口（半屏）下课程栏会变成浮层抽屉，下面两个元素平时不出现 */
+.sidebar-toggle,
+.sidebar-backdrop {
+  display: none;
+}
+
 .history-card {
   position: sticky;
   top: 98px;
@@ -2484,12 +2490,70 @@ mark.search-mark {
   }
 }
 
-@media (max-width: 900px) {
-  /* 半屏附近把课程栏再收窄一点，正文才不至于被挤成一条 */
+@media (max-width: 1080px) {
+  /* 半屏：课程栏让位给正文。320px 的列表会把笔记挤成一条窄缝，
+     这里把它改成抽屉——平时收起，点「☰ 课程」再滑出来。 */
   .workspace {
-    grid-template-columns: 250px minmax(0, 1fr);
-    gap: 16px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
   }
+
+  .sidebar-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 10px;
+    padding: 6px 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: #fff;
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+
+  .sidebar-toggle:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+  }
+
+  .history-card {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(320px, 88vw);
+    margin: 0;
+    z-index: 96;
+    overflow-y: auto;
+    border-radius: 0 16px 16px 0;
+    box-shadow: 0 18px 44px rgba(38, 28, 64, 0.22);
+    transform: translateX(-104%);
+    transition: transform 180ms ease;
+  }
+
+  body.sidebar-open .page-shell {
+    /* .page-shell 自己建了层叠上下文（z-index:1），里面的抽屉 z-index 再高
+       也出不去，会被 z-index:20 的顶部栏盖住。抽屉展开时整体抬到顶部栏之上。 */
+    z-index: 30;
+  }
+
+  body.sidebar-open .history-card {
+    transform: none;
+  }
+
+  body.sidebar-open .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 95;
+    background: rgba(38, 28, 64, 0.28);
+  }
+}
+
+@media (max-width: 900px) {
+  /* 课程栏在上面已经变成抽屉，这里不再给正文让出固定列宽 */
 }
 
 @media (max-width: 720px) {
