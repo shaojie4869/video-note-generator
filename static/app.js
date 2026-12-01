@@ -2705,7 +2705,7 @@ function populateConfig(config) {
   const apiConfig = config.api || {};
   elements.apiBaseUrl.value = apiConfig.base_url || '';
   elements.apiModel.value = apiConfig.model || '';
-  elements.apiVisionModel.value = apiConfig.vision_model || 'glm-5.3-flash';
+  elements.apiVisionModel.value = apiConfig.vision_model || '';
   setSelectValue(elements.apiReasoningEffort, apiConfig.reasoning_effort || 'low');
   elements.apiKey.value = '';
   elements.generalStatus.textContent = '';
@@ -4228,7 +4228,7 @@ async function loadVisionOptions({ announce = false } = {}) {
       showToast(
         state.visionModels.length
           ? `有 ${state.visionModels.length} 个模型支持读图，已列在下拉里。`
-          : '没有探测到支持读图的模型，请手动填写（如 glm-5.3-flash）。',
+          : '没有探测到支持读图的模型，可手动填写你账号里能读图的模型名。',
         state.visionModels.length ? 'success' : 'info'
       );
     }

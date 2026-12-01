@@ -32,9 +32,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "max_frames": 24,
     "deep_refine": True,
     "exam_mode": True,
-    # 视觉模型默认值要和 README 里推荐的模型一致：指向一个已下线的模型，
-    # 新用户第一次生成笔记就会拿到 model not found，还会以为是自己 Key 的问题。
-    "api": {"base_url": "", "model": "", "vision_model": "glm-5.3-flash", "reasoning_effort": "low"},
+    # 文本与视觉模型都不给默认值：模型名是服务商私有的，写死任何一个都等于替用户
+    # 选厂商。留空时设置页会让用户从自己的账号里拉取/实测，视觉模型留空则跳过画面识别。
+    "api": {"base_url": "", "model": "", "vision_model": "", "reasoning_effort": "low"},
 }
 
 

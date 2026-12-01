@@ -266,7 +266,7 @@ class OpenAICompatibleProvider:
         config = self.settings.get()["api"]
         vision_model = (config.get("vision_model") or "").strip()
         if not vision_model:
-            raise ProviderError("尚未配置视觉模型，请在设置中填写（如 glm-5.3-flash）。")
+            raise ProviderError("尚未配置视觉模型，请在设置中填写，或关闭「提取视频画面」。")
         content: list[dict] = [{"type": "text", "text": prompt}]
         for image in images:
             if cancelled and cancelled.is_set():

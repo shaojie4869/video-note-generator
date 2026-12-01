@@ -427,7 +427,7 @@
         <div class="settings-section-heading">
           <div>
             <h3 id="api-settings-heading">API 配置</h3>
-            <p>连接 OpenAI 兼容的模型服务。推荐智谱：Base URL 填 <code>https://open.bigmodel.cn/api/paas/v4</code>，文本模型和视觉模型都填 <code>glm-5.3-flash</code>（同一个模型既能写笔记也能读图，新用户赠送额度）。模型名以你账号里实际可用的为准，点输入框右侧 ▾ 可以拉取并实测。</p>
+            <p>任何兼容 OpenAI 接口的服务都能接：云端厂商、自建网关、本地 Ollama / vLLM 均可。Base URL 填到 <code>/v1</code> 这一层，模型名以你账号里实际可用的为准——点输入框右侧 ▾ 会拉取模型列表，视觉模型还会实测哪些能读图。</p>
           </div>
           <span id="api-configured" class="config-badge">未配置</span>
         </div>
@@ -438,16 +438,16 @@
             </label>
             <label class="form-field">文本模型名称
               <span class="combo">
-                <input id="api-model" class="input combo-input" type="text" placeholder="glm-5.3-flash" autocomplete="off">
+                <input id="api-model" class="input combo-input" type="text" placeholder="你账号里可用的对话模型" autocomplete="off">
                 <button id="model-toggle" class="combo-toggle" type="button" aria-label="展开可用模型列表" aria-expanded="false">▾</button>
                 <ul id="model-menu" class="combo-menu" role="listbox" aria-label="可用模型" hidden></ul>
               </span>
             </label>
           </div>
           <div class="form-grid">
-            <label class="form-field">视觉模型名称（用于读取课件画面）
+            <label class="form-field">视觉模型名称（选填，用于读取课件画面）
               <span class="combo">
-                <input id="api-vision-model" class="input combo-input" type="text" placeholder="glm-5.3-flash" autocomplete="off">
+                <input id="api-vision-model" class="input combo-input" type="text" placeholder="留空则跳过课件画面识别" autocomplete="off">
                 <button id="vision-toggle" class="combo-toggle" type="button" aria-label="展开可选视觉模型" aria-expanded="false">▾</button>
                 <ul id="vision-menu" class="combo-menu" role="listbox" aria-label="可选视觉模型" hidden></ul>
               </span>
@@ -465,7 +465,7 @@
             <button id="fetch-models" class="button button-secondary button-small" type="button" disabled>获取可用模型</button>
             <span id="models-status" class="field-help">点此读取该 Key 可用的文本模型；视觉模型的下拉会实测哪些能读图。</span>
           </div>
-          <p class="field-help">glm-5 系列等推理模型默认思考很久，单次可能超过 4 分钟；选「低」可省时间且这类笔记任务质量几乎没差别。glm-4-flash 等非推理模型会忽略此项。</p>
+          <p class="field-help">推理型模型（会先思考再回答的那类）单次可能超过 4 分钟；这类结构化笔记任务选「低」更快，质量几乎没差别。非推理模型会忽略此项。</p>
           <label class="form-field">API Key
             <input id="api-key" class="input" type="password" placeholder="留空表示不更改已保存的密钥" autocomplete="new-password">
           </label>

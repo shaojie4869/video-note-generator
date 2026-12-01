@@ -404,6 +404,10 @@ class JobManager:
         if video_path is None:
             return
         config = self.settings.get()
+        if not (config.get("api", {}).get("vision_model") or "").strip():
+            # 视觉模型是选填项：没配就直接跳过，别白截二十几张图再逐个失败。
+            logger.info("未配置视觉模型，跳过课件画面识别")
+            return
         frames = extract_keyframes(
             video_path,
             CACHE_DIR / job_id / "frames",
