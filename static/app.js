@@ -2403,8 +2403,24 @@ function setupTextMenu() {
       closeNoteMenu();
     }
   });
-  window.addEventListener('scroll', closeTextMenu, true);
-  window.addEventListener('scroll', closeNoteMenu, true);
+  window.addEventListener(
+    'scroll',
+    (event) => {
+      // 菜单自身也可能滚动（课程多时「移动笔记」列表会超出 max-height）。
+      // scroll 事件不冒泡，但 capture 阶段会经过 window，所以这里必须先排除菜单内部，
+      // 否则滚一下列表/拖一下滚动条就把菜单关了，看起来就是「滚不动」。
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        (elements.textMenu.contains(target) || elements.cardMenu.contains(target))
+      ) {
+        return;
+      }
+      closeTextMenu();
+      closeNoteMenu();
+    },
+    true
+  );
   window.addEventListener('resize', () => {
     closeTextMenu();
     closeNoteMenu();

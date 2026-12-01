@@ -3229,6 +3229,9 @@ mark.search-mark {
   min-width: 172px;
   max-height: 330px;
   overflow-y: auto;
+  /* 滚到列表尽头时不要把滚轮事件传给背后的页面：页面一滚，
+     菜单会被「点/滚外面就关」的逻辑收起，看起来就是滚到底突然消失 */
+  overscroll-behavior: contain;
 }
 
 .card-menu-sep {
