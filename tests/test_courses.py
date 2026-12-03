@@ -3,7 +3,12 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 import app as application
-from study_buddy.courses import auto_group, parse_sequence, sequence_sort_key
+from study_buddy.courses import (
+    auto_group,
+    lesson_sort_key,
+    parse_sequence,
+    sequence_sort_key,
+)
 from study_buddy.db import MISC_COURSE_ID, Database
 
 HEADERS = {"X-Study-Buddy": "1"}
@@ -19,6 +24,27 @@ def test_parse_sequence_handles_common_formats():
 def test_sequence_sort_is_numeric_not_lexical():
     ordered = sorted(["1-10", "1-2", "3-4", "2-1"], key=sequence_sort_key)
     assert ordered == ["1-2", "1-10", "2-1", "3-4"]
+
+
+def test_lesson_sort_key_reads_leading_number():
+    assert lesson_sort_key("001 3.1.1_内存的基础知识")[0] == 1
+    assert lesson_sort_key("011 3.1.5_段页式管理方式")[0] == 11
+    # 数字后面没有空白就不是集号，避免把 3.1.1 的 3 当成集号
+    assert lesson_sort_key("3.1.1_内存的基础知识")[0] == 10**6
+    # B 站分P 用 p 前缀，取不到集号，排在有编号的之后
+    assert lesson_sort_key("p11 3-5 虚拟存储器")[0] == 10**6
+
+
+def test_notes_in_same_section_order_by_lesson_number():
+    """同一节的分集按 001、002… 排，不能因为晚创建就落到 011 后面。"""
+    titles = [
+        "011 3.1.5_段页式管理方式",
+        "001 3.1.1_内存的基础知识",
+        "003 3.1.1_覆盖与交换",
+        "002 3.1.1_内存管理的概念",
+    ]
+    ordered = sorted(titles, key=lambda t: (sequence_sort_key(parse_sequence(t)), lesson_sort_key(t)))
+    assert [t[:3] for t in ordered] == ["001", "002", "003", "011"]
 
 
 def test_local_folder_with_several_videos_becomes_course(tmp_path):

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import DATA_DIR
-from .courses import auto_group, parse_sequence, sequence_sort_key
+from .courses import auto_group, lesson_sort_key, parse_sequence, sequence_sort_key
 
 MISC_COURSE_ID = "misc"
 MISC_COURSE_NAME = "杂项"
@@ -825,7 +825,15 @@ class Database:
             # 杂项里的视频没有章节号，按时间倒序更符合直觉。
             notes.sort(key=lambda item: item["created_at"], reverse=True)
         else:
-            notes.sort(key=lambda item: (sequence_sort_key(item["seq"]), item["created_at"]))
+            # 同一节下往往有多个分集，章-节号相同，必须再按集号排，
+            # 否则顺序退化成创建时间，后补的 001 会跑到 011 后面。
+            notes.sort(
+                key=lambda item: (
+                    sequence_sort_key(item["seq"]),
+                    lesson_sort_key(item["title"]),
+                    item["created_at"],
+                )
+            )
         return notes
 
     # ---------- 划重点 ----------

@@ -54,6 +54,25 @@ def sequence_sort_key(sequence: str) -> tuple[int, int, str]:
         return (9998, 9998, sequence)
 
 
+# 标题开头的集号：``001 3.1.1_内存的基础知识`` 里的 001。
+# 必须要求数字后面跟空白，否则 ``3.1.1`` 开头的标题会把 3 当成集号。
+LESSON_RE = re.compile(r"^\s*(\d{1,3})[ \t]")
+
+
+def lesson_sort_key(title: str) -> tuple[int, str]:
+    """同一章节内的次级排序键：按标题开头的集号（001、002…）。
+
+    一节常被切成多个分集，它们的章-节号完全相同。只按章-节排，
+    顺序就退化成创建时间——后补生成的 001、002 会被排到 011 后面。
+    没有集号的（如 B 站分P「p11 3-4 cache」）排在有集号的之后。
+    """
+    text = title or ""
+    match = LESSON_RE.match(text)
+    if not match:
+        return (10**6, text)
+    return (int(match.group(1)), text)
+
+
 def clean_course_name(title: str) -> str:
     """从分P 标题里还原课程名：去掉 ``p10 3-4 cache`` 这类尾部。"""
     name = P_SUFFIX_RE.sub("", (title or "").strip())

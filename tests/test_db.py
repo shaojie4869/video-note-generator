@@ -225,3 +225,49 @@ def test_ensure_course_for_job_honours_author(tmp_path):
     )
     assert database.get_course(course_id)["author_id"] == wangdao
     assert database.get_course(course_id)["name"] == "操作系统精讲课"
+
+
+def test_course_notes_sorted_by_lesson_number_within_section(tmp_path):
+    """同一节的分集必须按 001、002… 排。
+
+    回归用例：001、002 是后补生成的，created_at 晚于 011，
+    旧排序只按（章-节, created_at），它们就被排到了 011 后面。
+    """
+    database = Database(tmp_path / "history.db")
+    course = database.create_course("操作系统", "course", "dir:D:/os")
+    cid = course["id"]
+
+    for title in (
+        "011 3.1.5_段页式管理方式",
+        "003 3.1.1_覆盖与交换",
+        "001 3.1.1_内存的基础知识",
+        "002 3.1.1_内存管理的概念",
+    ):
+        job = database.create_job("local", f"D:/os/{title}.mp4", title, f"k-{title}", 0, cid)
+        database.update_job(job["id"], status="completed", summary="正文")
+
+    titles = [note["title"] for note in database.course_notes(cid)]
+    assert [t[:3] for t in titles] == ["001", "002", "003", "011"]
+
+
+def test_course_notes_sorted_by_lesson_number_within_section(tmp_path):
+    """同一节的分集必须按 001、002… 排。
+
+    回归用例：001、002 是后补生成的，created_at 晚于 011，
+    旧排序只按（章-节, created_at），它们就被排到了 011 后面。
+    """
+    database = Database(tmp_path / "history.db")
+    course = database.create_course("操作系统", "course", "dir:D:/os")
+    cid = course["id"]
+
+    for title in (
+        "011 3.1.5_段页式管理方式",
+        "003 3.1.1_覆盖与交换",
+        "001 3.1.1_内存的基础知识",
+        "002 3.1.1_内存管理的概念",
+    ):
+        job = database.create_job("local", f"D:/os/{title}.mp4", title, f"k-{title}", 0, cid)
+        database.update_job(job["id"], status="completed", summary="正文")
+
+    titles = [note["title"] for note in database.course_notes(cid)]
+    assert [t[:3] for t in titles] == ["001", "002", "003", "011"]
