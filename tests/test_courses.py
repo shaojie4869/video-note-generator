@@ -8,6 +8,7 @@ from study_buddy.courses import (
     lesson_sort_key,
     parse_sequence,
     sequence_sort_key,
+    title_part_key,
 )
 from study_buddy.db import MISC_COURSE_ID, Database
 
@@ -27,12 +28,12 @@ def test_sequence_sort_is_numeric_not_lexical():
 
 
 def test_lesson_sort_key_reads_leading_number():
-    assert lesson_sort_key("001 3.1.1_内存的基础知识")[0] == 1
-    assert lesson_sort_key("011 3.1.5_段页式管理方式")[0] == 11
+    assert lesson_sort_key("001 3.1.1_内存的基础知识") == 1
+    assert lesson_sort_key("011 3.1.5_段页式管理方式") == 11
     # 数字后面没有空白就不是集号，避免把 3.1.1 的 3 当成集号
-    assert lesson_sort_key("3.1.1_内存的基础知识")[0] == 10**6
+    assert lesson_sort_key("3.1.1_内存的基础知识") == 10**6
     # B 站分P 用 p 前缀，取不到集号，排在有编号的之后
-    assert lesson_sort_key("p11 3-5 虚拟存储器")[0] == 10**6
+    assert lesson_sort_key("p11 3-5 虚拟存储器") == 10**6
 
 
 def test_notes_in_same_section_order_by_lesson_number():
@@ -199,3 +200,59 @@ def test_delete_course_moves_notes_to_misc(tmp_path):
     # 杂项不能删
     assert database.delete_course(MISC_COURSE_ID) == (False, 0)
 
+
+
+def test_title_part_key_orders_split_and_copies():
+    """同一批导入的笔记 created_at 相同，分集顺序只能靠标题里的标记。"""
+    assert title_part_key("1 计算机网络概述(上)") < title_part_key("1 计算机网络概述(下)")
+    assert title_part_key("6-4 图的应用(1)") < title_part_key("6-4 图的应用(2)")
+    # 副本紧跟正本，但不能跑到下一集前面
+    assert title_part_key("6-4 图的应用(1)") < title_part_key("6-4 图的应用(1) - 副本")
+    assert title_part_key("6-4 图的应用(1) - 副本") < title_part_key("6-4 图的应用(2)")
+    # 没有标记的正本必须排在所有标记之前：(下) 单独存在时不能插到正本前面
+    assert title_part_key("3-4 介质访问控制") < title_part_key("3-4 介质访问控制(下)")
+    assert title_part_key("3-2 装入和链接") < title_part_key("3-2 装入和链接 - 副本")
+
+
+def test_full_sort_key_keeps_parts_inside_same_lesson():
+    """端到端：集号优先，其次分集标记，不能因为标题字符串就跳过 上/下 规则。"""
+    titles = [
+        "1 计算机网络概述(下)",
+        "1 计算机网络概述(上)",
+        "2-1 通信基础",
+    ]
+    ordered = sorted(
+        titles,
+        key=lambda t: (sequence_sort_key(parse_sequence(t)), lesson_sort_key(t), title_part_key(t)),
+    )
+    assert ordered[0].endswith("(上)")
+    assert ordered[1].endswith("(下)")
+    assert ordered[2].startswith("2-1")
+
+
+def test_title_part_key_orders_split_and_copies():
+    """同一批导入的笔记 created_at 相同，分集顺序只能靠标题里的标记。"""
+    assert title_part_key("1 计算机网络概述(上)") < title_part_key("1 计算机网络概述(下)")
+    assert title_part_key("6-4 图的应用(1)") < title_part_key("6-4 图的应用(2)")
+    # 副本紧跟正本，但不能跑到下一集前面
+    assert title_part_key("6-4 图的应用(1)") < title_part_key("6-4 图的应用(1) - 副本")
+    assert title_part_key("6-4 图的应用(1) - 副本") < title_part_key("6-4 图的应用(2)")
+    # 没有标记的正本必须排在所有标记之前：(下) 单独存在时不能插到正本前面
+    assert title_part_key("3-4 介质访问控制") < title_part_key("3-4 介质访问控制(下)")
+    assert title_part_key("3-2 装入和链接") < title_part_key("3-2 装入和链接 - 副本")
+
+
+def test_full_sort_key_keeps_parts_inside_same_lesson():
+    """端到端：集号优先，其次分集标记，不能因为标题字符串就跳过 上/下 规则。"""
+    titles = [
+        "1 计算机网络概述(下)",
+        "1 计算机网络概述(上)",
+        "2-1 通信基础",
+    ]
+    ordered = sorted(
+        titles,
+        key=lambda t: (sequence_sort_key(parse_sequence(t)), lesson_sort_key(t), title_part_key(t)),
+    )
+    assert ordered[0].endswith("(上)")
+    assert ordered[1].endswith("(下)")
+    assert ordered[2].startswith("2-1")
