@@ -343,3 +343,37 @@ def test_bilibili_parts_without_chapter_number_follow_entry_index(tmp_path):
     assert [n["title"] for n in database.course_notes(cid)] == [
         "课程介绍", "主要内容", "本章小结",
     ]
+
+
+def test_resort_course_notes_fixes_stale_sequence(tmp_path):
+    """标题改了、或解析规则升级后，一键重排要把旧的章节号纠正过来。"""
+    database = Database(tmp_path / "history.db")
+    course = database.create_course("操作系统", "course", "dir:D:/os")
+    cid = course["id"]
+
+    job = database.create_job("local", "D:/os/a.mp4", "本章小结", "k1", 0, cid)
+    database.update_job(job["id"], status="completed", summary="正文")
+    assert database.get_job(job["id"])["seq"] == ""
+
+    # 模拟旧规则留下来的错误章节号
+    database.update_job(job["id"], seq="9-9")
+    result = database.resort_course_notes(cid)
+    assert result["updated"] == 1
+    assert database.get_job(job["id"])["seq"] == ""
+
+    # 再按规范改名，重排后应落到 018 所在位置
+    database.update_job(job["id"], title="018 3.2.8_本章小结", seq="")
+    result = database.resort_course_notes(cid)
+    assert database.get_job(job["id"])["seq"] == "3-2"
+
+
+def test_resort_course_notes_is_idempotent(tmp_path):
+    database = Database(tmp_path / "history.db")
+    course = database.create_course("操作系统", "course", "dir:D:/os")
+    cid = course["id"]
+    job = database.create_job("local", "D:/os/a.mp4", "001 3.1.1_内存", "k1", 0, cid)
+    database.update_job(job["id"], status="completed", summary="正文")
+
+    assert database.resort_course_notes(cid)["updated"] == 0
+    assert database.resort_course_notes(cid)["updated"] == 0
+    assert database.get_job(job["id"])["seq"] == "3-1"

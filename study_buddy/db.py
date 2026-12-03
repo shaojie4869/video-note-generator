@@ -850,6 +850,26 @@ class Database:
             )
         return notes
 
+    def resort_course_notes(self, course_id: str) -> dict[str, int]:
+        """按当前标题重新解析章节号，返回检查/更新条数。
+
+        改名时已经会同步重算单条，但有两种情况需要整门课刷一次：
+        章节号解析规则升级（旧记录用的是旧规则），以及用户手工改过标题。
+        有了它就不必重启应用或逐条重新生成。
+        """
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT id, title, seq FROM jobs WHERE course_id = ?", (course_id,)
+            ).fetchall()
+
+        updated = 0
+        for row in rows:
+            sequence = parse_sequence(row["title"])
+            if sequence != (row["seq"] or ""):
+                self.update_job(row["id"], seq=sequence)
+                updated += 1
+        return {"checked": len(rows), "updated": updated}
+
     # ---------- 划重点 ----------
 
     def add_highlight(

@@ -110,7 +110,7 @@ function init() {
     'sidebar-toggle', 'sidebar-backdrop', 'course-panel',
     'course-select', 'course-new', 'course-hint', 'records-open', 'records-entry-meta',
     'author-select', 'author-new', 'author-add', 'author-label',
-    'course-view', 'course-title', 'course-meta', 'course-more', 'course-active', 'course-notes', 'course-notes-empty',
+    'course-view', 'course-title', 'course-meta', 'course-more', 'course-resort', 'course-active', 'course-notes', 'course-notes-empty',
     'records-view', 'records-meta', 'records-list', 'usage-badge', 'card-menu',
     'note-search', 'note-search-clear', 'search-view', 'search-title', 'search-meta', 'search-results', 'hl-palette',
     'job-back', 'prev-note', 'next-note',
@@ -230,6 +230,7 @@ function bindEvents() {
     event.stopPropagation();
     openCourseMenu(elements.courseMore);
   });
+  elements.courseResort.addEventListener('click', resortCurrentCourse);
   elements.sidebarToggle.addEventListener('click', (event) => {
     event.stopPropagation();
     setSidebar(!document.body.classList.contains('sidebar-open'));
@@ -771,6 +772,38 @@ async function regenerateSelectedJob() {
 
 // 标题内联编辑：点笔图标把标题换成输入框，回车保存、Esc 取消、失焦保存。
 // 不用 window.prompt，WebView 里对原生对话框的支持不确定。
+/* 笔记标题的序号格式：``018 3.2.7_内存映射文件`` */
+const NOTE_TITLE_SEQ = /^(\d{1,3})\s+([\d.]+)_\s*(.*)$/;
+
+/**
+ * 从本课程已有笔记里推断序号格式，给改名一个可直接套用的建议。
+ * 课程内没有任何带序号的标题时返回 null，不打扰用户。
+ */
+function noteTitleSuggestion(job) {
+  if (!job) {
+    return null;
+  }
+  const parsed = state.courseNotes
+    .filter((note) => note.id !== job.id)
+    .map((note) => NOTE_TITLE_SEQ.exec(note.title || ''))
+    .filter(Boolean);
+  if (!parsed.length) {
+    return null;
+  }
+  const width = parsed[0][1].length;
+  const maxLesson = Math.max(...parsed.map((match) => Number(match[1])));
+  const nextLesson = String(maxLesson + 1).padStart(width, '0');
+  // courseNotes 已按章节排好，最后一条的小节号就是当前最大小节
+  const section = parsed[parsed.length - 1][2];
+  const current = NOTE_TITLE_SEQ.exec(job.title || '');
+  const body = current ? current[3] : (job.title || '').trim();
+  return {
+    sample: `${parsed[0][1]} ${parsed[0][2]}_${parsed[0][3]}`,
+    suggested: `${nextLesson} ${section}_${body}`,
+    hasSeq: Boolean(current)
+  };
+}
+
 function startRenameJob() {
   const job = state.currentJob;
   if (!job || !job.id || elements.jobTitle.querySelector('input')) {
@@ -787,6 +820,33 @@ function startRenameJob() {
   input.focus();
   input.select();
 
+  // 标题里没有序号时，照本课程已有格式给一条建议，点一下就套用。
+  // 提示挂在标题行外侧（h2 里塞 p 是非法嵌套），结束时手动移除。
+  let hint = null;
+  const suggestion = noteTitleSuggestion(job);
+  if (suggestion) {
+    hint = document.createElement('p');
+    hint.className = 'job-title-hint';
+    if (suggestion.hasSeq) {
+      hint.textContent = `本课程格式：${suggestion.sample}`;
+    } else {
+      hint.innerHTML = `本课程格式：${escapeHtml(suggestion.sample)}　点击套用：<b>${escapeHtml(suggestion.suggested)}</b>`;
+      hint.classList.add('is-suggestion');
+      hint.addEventListener('mousedown', (event) => {
+        // mousedown 抢在 blur 之前，避免点提示时输入框先失焦提交
+        event.preventDefault();
+        input.value = suggestion.suggested;
+        input.focus();
+      });
+    }
+    const row = elements.jobTitle.closest('.job-title-row');
+    if (row) {
+      row.insertAdjacentElement('afterend', hint);
+    } else {
+      elements.jobTitle.appendChild(hint);
+    }
+  }
+
   let settled = false;
   const finish = async (save) => {
     if (settled) {
@@ -795,6 +855,10 @@ function startRenameJob() {
     settled = true;
     const value = input.value.trim();
     input.remove();
+    if (hint) {
+      hint.remove();
+      hint = null;
+    }
     elements.jobTitle.textContent = original;
     if (!save || !value || value === job.title) {
       return;
@@ -1351,8 +1415,42 @@ function renderCourseView() {
   }
   elements.courseTitle.textContent = course.name;
   elements.courseMore.hidden = course.kind === 'misc';
+  // 杂项没有章节体系，排序按钮对它没意义；没笔记时也不用显示
+  elements.courseResort.hidden = course.kind === 'misc' || !state.courseNotes.length;
   renderCourseActive();
   renderCourseNotes();
+}
+
+/** 按标题里的序号把整门课重排一次：改名或解析规则变化后手动刷新。 */
+async function resortCurrentCourse() {
+  const course = state.currentCourse;
+  if (!course || !course.id) {
+    return;
+  }
+  const button = elements.courseResort;
+  if (button.disabled) {
+    return;
+  }
+  button.disabled = true;
+  try {
+    const result = await api(`/api/courses/${encodeURIComponent(course.id)}/resort`, {
+      method: 'POST'
+    });
+    if (result && Array.isArray(result.notes)) {
+      state.courseNotes = result.notes;
+    }
+    renderCourseView();
+    const updated = Number(result && result.updated) || 0;
+    showToast(
+      updated ? `已重排，修正了 ${updated} 条章节号。` : '已重排，现有章节号无需修正。',
+      'success'
+    );
+    refreshCourses();
+  } catch (error) {
+    showToast(error && error.message ? error.message : String(error), 'error');
+  } finally {
+    button.disabled = false;
+  }
 }
 
 /**

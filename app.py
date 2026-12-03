@@ -388,6 +388,19 @@ def get_course(course_id: str) -> dict:
     }
 
 
+@app.post("/api/courses/{course_id}/resort")
+def resort_course(course_id: str) -> dict:
+    """按标题里的序号重排整门课：改名、或解析规则升级后手动刷新。"""
+    if not database.get_course(course_id):
+        raise HTTPException(status_code=404, detail="课程不存在。")
+    result = database.resort_course_notes(course_id)
+    return {
+        "course": database.get_course(course_id),
+        "notes": database.course_notes(course_id),
+        **result,
+    }
+
+
 @app.get("/api/jobs")
 def list_jobs() -> dict:
     return {"jobs": database.list_jobs()}

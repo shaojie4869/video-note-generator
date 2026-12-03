@@ -2971,6 +2971,7 @@ mark.search-mark {
 }
 
 .course-head-main {
+  flex: 1;
   min-width: 0;
 }
 
@@ -2982,6 +2983,8 @@ mark.search-mark {
 }
 
 .course-title-row h2 {
+  flex: 1;
+  min-width: 0;
   margin: 0;
   font-size: 20px;
   overflow-wrap: anywhere;
@@ -3664,4 +3667,55 @@ mark.search-mark {
 
 .markdown-body details.note-collapse > :last-child {
   margin-bottom: 0;
+}
+
+/* ---------- 按序号重排 ---------- */
+
+.course-resort {
+  flex: none;
+  margin: 7px 0 0 auto;
+  padding: 3px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.course-resort:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.course-resort:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 改名时给出本课程的序号格式参考 */
+.job-title-hint {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.job-title-hint b {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.job-title-hint.is-suggestion {
+  cursor: pointer;
+}
+
+.job-title-hint.is-suggestion:hover b {
+  color: var(--primary-hover);
+  text-decoration: underline;
 }
