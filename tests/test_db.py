@@ -271,3 +271,75 @@ def test_course_notes_sorted_by_lesson_number_within_section(tmp_path):
 
     titles = [note["title"] for note in database.course_notes(cid)]
     assert [t[:3] for t in titles] == ["001", "002", "003", "011"]
+
+
+def test_notes_generated_out_of_order_still_sort_by_chapter(tmp_path):
+    """用户东一节西一节地生成（015 → 004 → 009），完成的笔记仍要按章节归位。
+
+    排序在读取时按标题重算，不依赖生成先后，所以新笔记永远插到正确位置。
+    """
+    database = Database(tmp_path / "history.db")
+    course = database.create_course("操作系统", "course", "dir:D:/os")
+    cid = course["id"]
+
+    for title in (
+        "001 3.1.1_内存的基础知识",
+        "010 3.1.4_基本分段存储管理方式",
+        "015 3.2.4_页面置换算法",
+        "004 3.1.2_1_连续分配管理方式",
+        "009 3.1.3_4_两级页表",
+        "002 3.1.1_5+6_内存管理的概念",
+    ):
+        job = database.create_job("local", f"D:/os/{title}.mp4", title, f"k-{title}", 0, cid)
+        database.update_job(job["id"], status="completed", summary="正文")
+
+    assert [n["title"][:3] for n in database.course_notes(cid)] == [
+        "001", "002", "004", "009", "010", "015",
+    ]
+
+
+def test_new_titles_get_sequence_at_creation(tmp_path):
+    """新建任务时就把章节号算好，B 站分P 与「数字-中文」两种写法都要认。"""
+    database = Database(tmp_path / "history.db")
+    cases = {
+        "BOK408 p01 1 计算机系统概述": "1-0",
+        "BOK408 p23 6 总线": "6-0",
+        "BOK408 p11 3-5 虚拟存储器": "3-5",
+        "2-文件专题": "2-0",
+        "001 3.1.1_内存的基础知识": "3-1",
+    }
+    for title, expected in cases.items():
+        job = database.create_job("local", f"D:/x/{title}.mp4", title, f"k-{title}", 0, "")
+        assert database.get_job(job["id"])["seq"] == expected, title
+
+
+def test_bilibili_parts_without_chapter_number_follow_entry_index(tmp_path):
+    """分P 标题里没有章节号时，按分P 序号排，而不是谁先生成谁在前。"""
+    database = Database(tmp_path / "history.db")
+    course = database.create_course("某课程", "course", "dir:D:/bili")
+    cid = course["id"]
+
+    # 倒着建：先建第 3 集，再第 1、2 集
+    for index, title in ((2, "本章小结"), (0, "课程介绍"), (1, "主要内容")):
+        job = database.create_job("bilibili", "https://b23.tv/BV1xx", title, f"bv:{index}", index, cid)
+        database.update_job(job["id"], status="completed", summary="正文")
+
+    assert [n["title"] for n in database.course_notes(cid)] == [
+        "课程介绍", "主要内容", "本章小结",
+    ]
+
+
+def test_bilibili_parts_without_chapter_number_follow_entry_index(tmp_path):
+    """分P 标题里没有章节号时，按分P 序号排，而不是谁先生成谁在前。"""
+    database = Database(tmp_path / "history.db")
+    course = database.create_course("某课程", "course", "dir:D:/bili")
+    cid = course["id"]
+
+    # 倒着建：先建第 3 集，再第 1、2 集
+    for index, title in ((2, "本章小结"), (0, "课程介绍"), (1, "主要内容")):
+        job = database.create_job("bilibili", "https://b23.tv/BV1xx", title, f"bv:{index}", index, cid)
+        database.update_job(job["id"], status="completed", summary="正文")
+
+    assert [n["title"] for n in database.course_notes(cid)] == [
+        "课程介绍", "主要内容", "本章小结",
+    ]

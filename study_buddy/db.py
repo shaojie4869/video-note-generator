@@ -805,8 +805,8 @@ class Database:
         with self._connect() as connection:
             rows = connection.execute(
                 """
-                SELECT id, cache_key, title, seq, created_at, updated_at, status, error,
-                       provider,
+                SELECT id, cache_key, title, seq, entry_index, created_at, updated_at,
+                       status, error, provider,
                        length(summary) AS summary_chars,
                        questions,
                        (SELECT COALESCE(SUM(q.wrong_count), 0)
@@ -839,6 +839,9 @@ class Database:
                     sequence_sort_key(item["seq"]),
                     lesson_sort_key(item["title"]),
                     title_part_key(item["title"]),
+                    # B 站分P 的天然序号：标题里没有章节号时（如只写 p1/p2），
+                    # 靠它保住分P 的播放顺序；本地视频都是 0，不产生影响。
+                    int(item.get("entry_index") or 0),
                     # 标题排在时间前：正本比它的「- 副本」「…&扩展」短，
                     # 字典序天然把正本排在前面，而 created_at 是碰巧的。
                     item["title"],
