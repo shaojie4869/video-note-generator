@@ -3605,40 +3605,48 @@ mark.search-mark {
 }
 
 /* ---------- 自测答案折叠 ---------- */
+/* 每题一个折叠条，所以样式要轻：胶囊只占文字宽度，不能变成一排大卡片 */
 
 .markdown-body details.note-collapse {
-  margin: 12px 0;
-  padding: 10px 14px;
-  border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  background: var(--surface-subtle);
+  margin: 6px 0 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .markdown-body details.note-collapse > summary {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 0;
+  gap: 5px;
+  padding: 2px 11px 2px 9px;
+  border-radius: 999px;
+  background: var(--primary-soft);
   color: var(--primary);
-  font-weight: 600;
-  font-size: 14px;
+  font-weight: 500;
+  font-size: 12.5px;
+  line-height: 1.7;
   cursor: pointer;
   list-style: none;
   user-select: none;
+  transition: background 120ms ease;
+}
+
+.markdown-body details.note-collapse > summary:hover {
+  background: #e8dcfd;
 }
 
 .markdown-body details.note-collapse > summary::-webkit-details-marker {
   display: none;
 }
 
-/* 默认三角箭头在折叠时朝右，展开后转下来 */
+/* 折叠时箭头朝右，展开后转下来 */
 .markdown-body details.note-collapse > summary::before {
   content: '';
   flex: none;
-  width: 6px;
-  height: 6px;
-  border-right: 1.6px solid currentColor;
-  border-bottom: 1.6px solid currentColor;
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
   transform: rotate(-45deg);
   transition: transform 140ms ease;
 }
@@ -3647,11 +3655,13 @@ mark.search-mark {
   transform: rotate(45deg) translate(-1px, -1px);
 }
 
-.markdown-body details.note-collapse[open] > summary {
-  margin-bottom: 8px;
+/* 展开的答案用左侧细线区分，不再套一层卡片 */
+.markdown-body details.note-collapse[open] > :not(summary) {
+  margin-left: 12px;
+  padding-left: 12px;
+  border-left: 2px solid var(--border-strong);
 }
 
-/* 展开后内容别贴着边框 */
 .markdown-body details.note-collapse > :last-child {
   margin-bottom: 0;
 }

@@ -147,10 +147,19 @@ def test_single_prompt_handles_noun_pair_titles():
     assert "分别给 A 和 B 定义" in prompt
 
 
-def test_self_test_answers_are_collapsible():
+def test_each_question_has_its_own_collapsible_answer():
+    """答案不能攒到最后统一给，否则做题时会先看到别的题的答案。"""
     prompt = _single_prompt("操作系统", "转写", "")
-    assert "<details>" in prompt and "<summary>参考答案</summary>" in prompt
+    assert "<summary>答案</summary>" in prompt
+    assert "<summary>参考答案</summary>" not in prompt
+    assert "每道题后面紧跟它自己的折叠答案" in prompt
     assert "3-5 题" in prompt
+
+
+def test_review_forbids_single_combined_answer_block():
+    prompt = _review_prompt("操作系统", "草稿", "材料")
+    assert "一题一个折叠块" in prompt
+    assert "只有一个“参考答案”" in prompt
 
 
 def test_chunk_prompt_keeps_definitions():
