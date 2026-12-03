@@ -4,6 +4,7 @@ from study_buddy.summarizer import (
     QUESTION_PROMPT,
     OpenAICompatibleProvider,
     SummaryService,
+    _chunk_prompt,
     _combine_prompt,
     _review_prompt,
     _single_prompt,
@@ -109,10 +110,38 @@ class StubSettings:
         return "test-key"
 
 
-def test_single_prompt_requires_four_element_blocks():
+def test_single_prompt_puts_definition_before_mechanism():
+    """定义必须在最前，机制型/概念型两种展开都要给出，否则模型会只讲“为什么需要”。"""
     prompt = _single_prompt("操作系统", "转写内容", "")
-    for keyword in ("要解决什么", "怎么做的", "代价与前提", "关键细节", "对比与辨析", "时间戳索引", "三句话回忆版"):
+    for keyword in ("**定义**", "机制 / 方法型", "概念 / 概念对型", "**区别与联系**", "对比与辨析", "时间戳索引", "三句话回忆版"):
         assert keyword in prompt
+    # 定义段必须排在“怎么做”之前，顺序错了等于没改
+    assert prompt.index("**定义**") < prompt.index("**怎么做**")
+
+
+def test_single_prompt_handles_noun_pair_titles():
+    prompt = _single_prompt("1.3 逻辑地址与物理地址", "转写", "")
+    assert "两个并列名词" in prompt
+    assert "禁止只写" in prompt
+
+
+def test_chunk_prompt_keeps_definitions():
+    """长视频走分段提取，分段阶段丢掉定义，后面无论如何都补不回来。"""
+    prompt = _chunk_prompt("操作系统", "转写内容", 0, 3)
+    assert "**定义**" in prompt
+    assert "不要自己编定义" in prompt
+
+
+def test_combine_prompt_forbids_dropping_definitions():
+    prompt = _combine_prompt("操作系统", ["分段一"], "", True)
+    assert "不允许丢掉任何知识点的定义" in prompt
+
+
+def test_review_prompt_checks_missing_definitions_first():
+    prompt = _review_prompt("操作系统", "草稿", "材料")
+    assert "逐个知识点检查第一项" in prompt
+    # 定义自查必须排在“空话清理”之前，否则模型先删空话就收工了
+    assert prompt.index("逐个知识点检查第一项") < prompt.index("不断提高")
 
 
 def test_exam_mode_toggle_changes_prompt():
