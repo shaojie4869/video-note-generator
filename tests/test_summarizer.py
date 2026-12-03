@@ -8,6 +8,7 @@ from study_buddy.summarizer import (
     _combine_prompt,
     _review_prompt,
     _single_prompt,
+    clean_markdown,
     filter_questions,
     question_count_for,
     question_gaps,
@@ -111,18 +112,45 @@ class StubSettings:
 
 
 def test_single_prompt_puts_definition_before_mechanism():
-    """定义必须在最前，机制型/概念型两种展开都要给出，否则模型会只讲“为什么需要”。"""
+    """定义必须在最前；篇幅、去重、删空栏位这三条压过“写全”的冲动。"""
     prompt = _single_prompt("操作系统", "转写内容", "")
-    for keyword in ("**定义**", "机制 / 方法型", "概念 / 概念对型", "**区别与联系**", "对比与辨析", "时间戳索引", "三句话回忆版"):
+    for keyword in ("**定义**", "**机制或联系**", "复习笔记", "考前 10 分钟", "3-5 行"):
         assert keyword in prompt
-    # 定义段必须排在“怎么做”之前，顺序错了等于没改
-    assert prompt.index("**定义**") < prompt.index("**怎么做**")
+    # 定义段必须排在“机制或联系”之前，顺序错了等于没改
+    assert prompt.index("**定义**") < prompt.index("**机制或联系**")
+
+
+def test_single_prompt_caps_length_and_forbids_repetition():
+    prompt = _single_prompt("操作系统", "转写内容", "")
+    assert "2200-3200 字" in prompt
+    # 同一事实最多出现两次，这是“像资料包”的直接对策
+    assert "同一事实全文最多出现两次" in prompt
+    # 一个名词一块是篇幅膨胀的主因，限死块数
+    assert "5-8 个知识块" in prompt
+    # 一个名词一块是篇幅膨胀的主因，限死块数
+    assert "5-8 个知识块" in prompt
+    # 空栏目直接删，不许用“本节未涉及”占位
+    assert "整节删掉" in prompt
+    assert "本节未涉及" in prompt  # 只作为“不要这样写”的反例出现
+
+
+def test_single_prompt_has_no_pure_recap_sections():
+    """记忆锚点、三句话回忆版、知识地图都是机械复述的重灾区，已删除。"""
+    prompt = _single_prompt("操作系统", "转写内容", "")
+    for gone in ("## 记忆锚点", "## 三句话回忆版", "## 知识地图"):
+        assert gone not in prompt
 
 
 def test_single_prompt_handles_noun_pair_titles():
     prompt = _single_prompt("1.3 逻辑地址与物理地址", "转写", "")
     assert "两个并列名词" in prompt
-    assert "禁止只写" in prompt
+    assert "分别给 A 和 B 定义" in prompt
+
+
+def test_self_test_answers_are_collapsible():
+    prompt = _single_prompt("操作系统", "转写", "")
+    assert "<details>" in prompt and "<summary>参考答案</summary>" in prompt
+    assert "3-5 题" in prompt
 
 
 def test_chunk_prompt_keeps_definitions():
@@ -137,11 +165,13 @@ def test_combine_prompt_forbids_dropping_definitions():
     assert "不允许丢掉任何知识点的定义" in prompt
 
 
-def test_review_prompt_checks_missing_definitions_first():
+def test_review_prompt_deletes_duplication_before_adding_content():
     prompt = _review_prompt("操作系统", "草稿", "材料")
-    assert "逐个知识点检查第一项" in prompt
-    # 定义自查必须排在“空话清理”之前，否则模型先删空话就收工了
-    assert prompt.index("逐个知识点检查第一项") < prompt.index("不断提高")
+    # 优先级来自实际反馈：笔记的问题是“太全太重复”，不是“不完整”，
+    # 所以自查必须先删重复、再补定义，顺序反了会越改越长。
+    assert "删重复" in prompt
+    assert prompt.index("删重复") < prompt.index("缺定义的必须补")
+    assert "压到 3200 以内" in prompt
 
 
 def test_exam_mode_toggle_changes_prompt():
@@ -649,3 +679,61 @@ def test_retry_after_header_is_honoured(monkeypatch):
     provider = OpenAICompatibleProvider(StubSettings())
     assert provider.complete("测试") == "好"
     assert sum(waits) == 7
+
+
+def test_clean_markdown_decodes_html_entities():
+    raw = "区间 0&#32;～&#32;179，括号 &#40;逻辑地址&#41;，&#91;注&#93;"
+    out = clean_markdown(raw)
+    assert "&#" not in out
+    assert "0～179" in out
+    assert "(逻辑地址)" in out
+
+
+def test_clean_markdown_normalises_ranges():
+    assert "0～179" in clean_markdown(r"物理地址 0\~179")
+    assert "100～279" in clean_markdown("物理地址 100~279")
+    # 删除线不能被区间规则吃掉
+    assert "~~旧说法~~" in clean_markdown("~~旧说法~~")
+
+
+def test_clean_markdown_drops_latex_escapes_but_keeps_commands():
+    out = clean_markdown(r"设 \(L\) 与 \[P\]，且 L \leq 179")
+    assert r"\(" not in out and r"\[" not in out
+    assert r"\leq" in out  # 真命令不能动
+
+
+def test_clean_markdown_unfences_chinese_prose():
+    raw = "```csharp\n那么这个地方呢，我们来看一下内存保护到底是怎么回事，\n就是说这个值必须在范围之内才可以访问，否则就会报错。\n```\n"
+    out = clean_markdown(raw)
+    assert "```" not in out
+    assert "内存保护" in out
+
+
+def test_clean_markdown_keeps_real_code_block():
+    raw = '```c\nint main(void) {\n    return 0;\n}\n```\n'
+    assert "```c" in clean_markdown(raw)
+
+
+def test_clean_markdown_keeps_details_block():
+    raw = "<details>\n<summary>参考答案</summary>\n\n1. 答案\n\n</details>"
+    out = clean_markdown(raw)
+    assert "<details>" in out and "</details>" in out
+
+
+def test_structure_requires_lead_paragraph_and_block_cap():
+    prompt = _single_prompt("操作系统", "转写", "")
+    # 定位行曾被模型当成占位说明省略掉，必须写成明确要求
+    assert "（这一行必须输出" in prompt
+    # 一个名词一块是篇幅膨胀主因，块数要限死
+    assert "5-8 个知识块" in prompt
+
+
+def test_review_keeps_at_least_three_pitfalls():
+    prompt = _review_prompt("操作系统", "草稿", "材料")
+    assert "少于 3 条" in prompt
+    assert "不得少于 3 条" in prompt
+
+
+def test_review_rejects_dash_placeholders():
+    prompt = _review_prompt("操作系统", "草稿", "材料")
+    assert "“—”这类占位" in prompt

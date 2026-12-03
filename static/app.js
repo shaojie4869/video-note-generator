@@ -4408,6 +4408,25 @@ function renderMarkdown(markdown) {
       codeLines = [];
       continue;
     }
+
+    // 自测答案折叠。只认这三种固定标签，正文里其它 HTML 仍按文本转义，
+    // 避免模型写出的任意标签被当成结构渲染。
+    if (/^\s*<details>\s*$/i.test(line)) {
+      flushTextBlocks();
+      output.push('<details class="note-collapse">');
+      continue;
+    }
+    if (/^\s*<\/details>\s*$/i.test(line)) {
+      flushTextBlocks();
+      output.push('</details>');
+      continue;
+    }
+    const summaryMatch = /^\s*<summary>(.*?)<\/summary>\s*$/i.exec(line);
+    if (summaryMatch) {
+      flushTextBlocks();
+      output.push(`<summary>${escapeHtml(summaryMatch[1])}</summary>`);
+      continue;
+    }
     if (!line.trim()) {
       flushTextBlocks();
       continue;

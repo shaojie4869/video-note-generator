@@ -3603,3 +3603,55 @@ mark.search-mark {
   margin: 0 4px 6px;
   font-size: 13px;
 }
+
+/* ---------- 自测答案折叠 ---------- */
+
+.markdown-body details.note-collapse {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-subtle);
+}
+
+.markdown-body details.note-collapse > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  color: var(--primary);
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.markdown-body details.note-collapse > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* 默认三角箭头在折叠时朝右，展开后转下来 */
+.markdown-body details.note-collapse > summary::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 140ms ease;
+}
+
+.markdown-body details.note-collapse[open] > summary::before {
+  transform: rotate(45deg) translate(-1px, -1px);
+}
+
+.markdown-body details.note-collapse[open] > summary {
+  margin-bottom: 8px;
+}
+
+/* 展开后内容别贴着边框 */
+.markdown-body details.note-collapse > :last-child {
+  margin-bottom: 0;
+}
