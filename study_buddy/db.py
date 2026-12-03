@@ -14,6 +14,8 @@ from .courses import auto_group, parse_sequence, sequence_sort_key
 
 MISC_COURSE_ID = "misc"
 MISC_COURSE_NAME = "杂项"
+# 课程上面那一层（老师/来源）的兜底名称。用户可以直接改名成自己的老师。
+DEFAULT_AUTHOR_NAME = "未分组"
 # 划重点只允许这几种底色，前端也按这套 class 渲染
 HIGHLIGHT_COLORS = ("yellow", "green", "blue", "pink")
 
@@ -134,6 +136,35 @@ class Database:
                 """,
                 (MISC_COURSE_ID, MISC_COURSE_NAME, now, now),
             )
+            # 老师/来源分组：课程上面再挂一层，用来区分不同老师讲的同一门 408 课。
+            # 只存名称，不参与归组计算——归组仍然看目录和 BV 号。
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS authors (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            course_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(courses)")
+            }
+            if "author_id" not in course_columns:
+                connection.execute(
+                    "ALTER TABLE courses ADD COLUMN author_id TEXT NOT NULL DEFAULT ''"
+                )
+            orphan = connection.execute(
+                "SELECT COUNT(*) FROM courses WHERE author_id = ''"
+            ).fetchone()[0]
+            if orphan:
+                # 升级前的课程都没有分组：统一收进一个默认分组，用户改名即可。
+                author_id = self._ensure_default_author(connection)
+                connection.execute(
+                    "UPDATE courses SET author_id = ? WHERE author_id = ''", (author_id,)
+                )
+
             # 错题计数独立成表：题目重新生成时统计可以按索引重置，也不污染题目内容。
             connection.execute(
                 """
@@ -488,7 +519,7 @@ class Database:
         with self._connect() as connection:
             rows = connection.execute(
                 """
-                SELECT c.id, c.name, c.kind, c.source_key, c.viewed_at,
+                SELECT c.id, c.name, c.kind, c.source_key, c.author_id, c.viewed_at,
                        COUNT(DISTINCT j.cache_key) AS note_count,
                        COALESCE(MAX(j.updated_at), '') AS last_at,
                        COUNT(DISTINCT CASE
@@ -512,8 +543,114 @@ class Database:
             ).fetchone()
         return dict(row) if row else None
 
+    # ---------- 老师 / 来源分组 ----------
+
+    def _ensure_default_author(self, connection: sqlite3.Connection) -> str:
+        """取第一个分组；一个都没有就建一个兜底分组。"""
+        row = connection.execute(
+            "SELECT id FROM authors ORDER BY created_at, name LIMIT 1"
+        ).fetchone()
+        if row:
+            return row[0]
+        author_id = uuid.uuid4().hex
+        now = utc_now()
+        connection.execute(
+            "INSERT INTO authors (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            (author_id, DEFAULT_AUTHOR_NAME, now, now),
+        )
+        return author_id
+
+    def default_author_id(self) -> str:
+        with self._lock, self._connect() as connection:
+            return self._ensure_default_author(connection)
+
+    def list_authors(self) -> list[dict[str, Any]]:
+        """分组列表：带课程数与笔记数，按创建顺序排（改名不会打乱顺序）。"""
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT a.id, a.name, a.created_at,
+                       COUNT(DISTINCT c.id) AS course_count,
+                       COUNT(DISTINCT j.cache_key) AS note_count
+                FROM authors a
+                LEFT JOIN courses c ON c.author_id = a.id AND c.kind = 'course'
+                LEFT JOIN jobs j
+                    ON j.course_id = c.id AND j.status = 'completed' AND j.summary != ''
+                GROUP BY a.id
+                ORDER BY a.created_at, a.name
+                """
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_author(self, author_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM authors WHERE id = ?", (author_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def create_author(self, name: str) -> dict[str, Any]:
+        name = (name or "").strip()
+        if not name:
+            raise ValueError("分组名称不能为空。")
+        with self._lock, self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM authors WHERE trim(name) = ?", (name,)
+            ).fetchone()
+            if row:
+                return dict(row)
+            author_id = uuid.uuid4().hex
+            now = utc_now()
+            connection.execute(
+                "INSERT INTO authors (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                (author_id, name, now, now),
+            )
+        return self.get_author(author_id) or {}
+
+    def rename_author(self, author_id: str, name: str) -> bool:
+        name = (name or "").strip()
+        if not name:
+            return False
+        with self._lock, self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE authors SET name = ?, updated_at = ? WHERE id = ?",
+                (name, utc_now(), author_id),
+            )
+            return cursor.rowcount > 0
+
+    def delete_author(self, author_id: str) -> tuple[bool, int]:
+        """删分组。组里还有课程就拒绝，避免课程被静默挪到别的老师名下。
+
+        返回 ``(是否删除, 组内课程数)``。
+        """
+        with self._lock, self._connect() as connection:
+            row = connection.execute(
+                "SELECT id FROM authors WHERE id = ?", (author_id,)
+            ).fetchone()
+            if not row:
+                return False, 0
+            courses = connection.execute(
+                "SELECT COUNT(*) FROM courses WHERE author_id = ?", (author_id,)
+            ).fetchone()[0]
+            if courses:
+                return False, int(courses)
+            connection.execute("DELETE FROM authors WHERE id = ?", (author_id,))
+        return True, 0
+
+    def move_course_to_author(self, course_id: str, author_id: str) -> bool:
+        with self._lock, self._connect() as connection:
+            if not connection.execute(
+                "SELECT 1 FROM authors WHERE id = ?", (author_id,)
+            ).fetchone():
+                return False
+            cursor = connection.execute(
+                "UPDATE courses SET author_id = ?, updated_at = ? WHERE id = ?",
+                (author_id, utc_now(), course_id),
+            )
+            return cursor.rowcount > 0
+
     def create_course(
-        self, name: str, kind: str = "course", source_key: str = ""
+        self, name: str, kind: str = "course", source_key: str = "", author_id: str = ""
     ) -> dict[str, Any]:
         name = (name or "").strip() or "未命名课程"
         now = utc_now()
@@ -524,26 +661,29 @@ class Database:
                 ).fetchone()
                 if row:
                     return dict(row)
+            if not author_id:
+                author_id = self._ensure_default_author(connection)
             if kind == "course":
                 # 同一个文件夹被移动/改名后 source_key 会变，但课程名没变。
-                # 只按 source_key 判重会凭空多出一门同名课，所以名字再兜一层。
+                # 只按 source_key 判重会凭空多出一门同名课，所以名字再兜一层；
+                # 但必须限定在同一分组内——不同老师都有「操作系统精讲课」是正常的。
                 row = connection.execute(
                     """
                     SELECT * FROM courses
-                    WHERE kind = 'course' AND trim(name) = ?
+                    WHERE kind = 'course' AND author_id = ? AND trim(name) = ?
                     ORDER BY created_at LIMIT 1
                     """,
-                    (name,),
+                    (author_id, name),
                 ).fetchone()
                 if row:
                     return dict(row)
             course_id = uuid.uuid4().hex
             connection.execute(
                 """
-                INSERT INTO courses (id, name, kind, source_key, viewed_at, created_at, updated_at)
-                VALUES (?, ?, ?, ?, '', ?, ?)
+                INSERT INTO courses (id, name, kind, source_key, author_id, viewed_at, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, '', ?, ?)
                 """,
-                (course_id, name, kind, source_key, now, now),
+                (course_id, name, kind, source_key, author_id, now, now),
             )
         return self.get_course(course_id) or {}
 
@@ -588,25 +728,27 @@ class Database:
         return True, int(moved)
 
     def merge_duplicate_courses(self) -> int:
-        """把同名的课程并成一门，返回被并掉的课程数。
+        """把同名课程并成一门，返回被并掉的课程数。
 
         历史遗留：同一个课程目录被移动后 source_key 变了，会多出一门同名课
         （一门有笔记、一门空）。这里统一并到笔记最多的那门上。
+
+        只并在同一分组内：不同老师都有「操作系统精讲课」是正常的，跨组并会串课。
         """
         removed = 0
         with self._lock, self._connect() as connection:
             rows = connection.execute(
                 """
-                SELECT c.id, trim(c.name) AS name,
+                SELECT c.id, trim(c.name) AS name, c.author_id,
                        (SELECT COUNT(*) FROM jobs j WHERE j.course_id = c.id) AS notes,
                        c.created_at
                 FROM courses c WHERE c.kind = 'course'
                 ORDER BY c.created_at
                 """
             ).fetchall()
-            groups: dict[str, list[Any]] = {}
+            groups: dict[tuple[str, str], list[Any]] = {}
             for row in rows:
-                groups.setdefault(row["name"], []).append(row)
+                groups.setdefault((row["author_id"], row["name"]), []).append(row)
             for name, items in groups.items():
                 if len(items) < 2:
                     continue
@@ -636,13 +778,21 @@ class Database:
             return cursor.rowcount > 0
 
     def ensure_course_for_job(
-        self, source_type: str, source_ref: str, title: str, entry_index: int
+        self,
+        source_type: str,
+        source_ref: str,
+        title: str,
+        entry_index: int,
+        author_id: str = "",
     ) -> str:
-        """按规则把任务归到课程；识别不出的统一进杂项。"""
+        """按规则把任务归到课程；识别不出的统一进杂项。
+
+        author_id 为空时归到第一个分组——生成时没指定老师，就放到用户最近在用的那层。
+        """
         kind, source_key, name = auto_group(source_type, source_ref, title, entry_index)
         if kind != "course" or not source_key:
             return MISC_COURSE_ID
-        return self.create_course(name, "course", source_key)["id"]
+        return self.create_course(name, "course", source_key, author_id)["id"]
 
     def course_notes(self, course_id: str) -> list[dict[str, Any]]:
         """课程下的笔记索引：只返回已生成笔记的任务，同一来源只留最新一份。"""

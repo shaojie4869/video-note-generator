@@ -96,6 +96,12 @@
           </div>
 
           <div class="source-submit">
+            <label class="field-label" for="author-select" id="author-label">老师 / 分组</label>
+            <div class="inline-form">
+              <select id="author-select" class="input"></select>
+              <button id="author-new" class="button button-secondary" type="button">新建</button>
+            </div>
+            <p class="field-help">新课程会挂在这个分组下，用来区分不同老师讲同一门课；已有课程可在左侧分组里移动。</p>
             <label class="field-label" for="course-select">归入课程</label>
             <div class="inline-form">
               <select id="course-select" class="input"></select>
@@ -117,6 +123,7 @@
           <div class="history-title-row">
             <h2 id="course-heading">课程</h2>
             <span id="course-count" class="count-badge">0</span>
+            <button id="author-add" class="author-add" type="button" title="新建老师分组" aria-label="新建老师分组">＋</button>
           </div>
           <span id="course-refresh-status" class="refresh-status" role="status">正在读取</span>
         </div>

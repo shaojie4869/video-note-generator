@@ -157,3 +157,71 @@ def test_point_note_requires_key(tmp_path):
     job = database.create_job("local", "/videos/1.mp4", "课程", "ck", 0)
     with pytest.raises(ValueError):
         database.save_point_note(job["id"], "   ", "内容")
+
+
+def test_default_author_wraps_existing_courses(tmp_path):
+    """升级后老课程必须自动落进一个分组，否则界面上会凭空少掉这些课。"""
+    database = Database(tmp_path / "history.db")
+    authors = database.list_authors()
+    assert len(authors) == 1
+    assert authors[0]["name"] == "未分组"
+
+    first = database.create_course("操作系统精讲课", "course", "dir:D:/os")
+    second = database.create_course("数据结构", "course", "dir:D:/ds")
+    assert first["author_id"] == authors[0]["id"]
+    assert second["author_id"] == authors[0]["id"]
+    assert database.list_authors()[0]["course_count"] == 2
+
+
+def test_same_course_name_under_two_authors_stays_separate(tmp_path):
+    """不同老师都有「操作系统精讲课」是正常的，不能被同名判重并成一门。"""
+    database = Database(tmp_path / "history.db")
+    default = database.list_authors()[0]["id"]
+    wangdao = database.create_author("王道")["id"]
+
+    a = database.create_course("操作系统精讲课", "course", "dir:D:/a", default)
+    b = database.create_course("操作系统精讲课", "course", "dir:D:/b", wangdao)
+    assert a["id"] != b["id"]
+    assert database.list_authors()[1]["course_count"] == 1
+
+
+def test_delete_author_refuses_while_it_has_courses(tmp_path):
+    database = Database(tmp_path / "history.db")
+    author = database.create_author("王道")["id"]
+    database.create_course("计组", "course", "dir:D:/cg", author)
+
+    ok, courses = database.delete_author(author)
+    assert ok is False
+    assert courses == 1
+    assert database.get_author(author) is not None
+
+    course = next(item for item in database.list_courses() if item["author_id"] == author)
+    assert database.move_course_to_author(course["id"], database.default_author_id())
+    assert database.delete_author(author) == (True, 0)
+
+
+def test_move_course_to_unknown_author_is_rejected(tmp_path):
+    database = Database(tmp_path / "history.db")
+    course = database.create_course("数据结构", "course", "dir:D:/ds")
+    assert database.move_course_to_author(course["id"], "not-exist") is False
+    assert database.get_course(course["id"])["author_id"] == course["author_id"]
+
+
+def test_create_author_dedupes_by_name_and_renames(tmp_path):
+    database = Database(tmp_path / "history.db")
+    first = database.create_author("王道")
+    again = database.create_author("  王道 ")
+    assert first["id"] == again["id"]
+    assert database.rename_author(first["id"], "王道考研") is True
+    assert database.get_author(first["id"])["name"] == "王道考研"
+    assert database.rename_author(first["id"], "   ") is False
+
+
+def test_ensure_course_for_job_honours_author(tmp_path):
+    database = Database(tmp_path / "history.db")
+    wangdao = database.create_author("王道")["id"]
+    course_id = database.ensure_course_for_job(
+        "local", "D:/资料/操作系统精讲课/1-1 进程.mp4", "1-1 进程", 0, wangdao
+    )
+    assert database.get_course(course_id)["author_id"] == wangdao
+    assert database.get_course(course_id)["name"] == "操作系统精讲课"

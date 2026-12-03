@@ -25,6 +25,8 @@ from study_buddy.jobs import JobManager
 from study_buddy.transcription import resolve_cpu_threads
 from study_buddy.schemas import (
     ApiSettings,
+    AuthorCreate,
+    AuthorRename,
     BatchJobCreate,
     BilibiliInfoRequest,
     CourseCreate,
@@ -101,6 +103,7 @@ def health() -> dict:
             "question_stats",
             "batch",
             "system",
+            "authors",
             "highlights",
             "search",
             "point_notes",
@@ -292,19 +295,55 @@ def update_job(job_id: str, payload: JobUpdate) -> dict:
 
 @app.get("/api/courses")
 def list_courses() -> dict:
-    return {"courses": database.list_courses(), "misc_id": MISC_COURSE_ID}
+    return {
+        "courses": database.list_courses(),
+        "authors": database.list_authors(),
+        "misc_id": MISC_COURSE_ID,
+    }
 
 
 @app.post("/api/courses")
 def create_course(payload: CourseCreate) -> dict:
-    return {"course": database.create_course(payload.name)}
+    return {"course": database.create_course(payload.name, author_id=payload.author_id)}
+
+
+@app.post("/api/authors")
+def create_author(payload: AuthorCreate) -> dict:
+    return {"author": database.create_author(payload.name)}
+
+
+@app.patch("/api/authors/{author_id}")
+def rename_author(author_id: str, payload: AuthorRename) -> dict:
+    if not database.get_author(author_id):
+        raise HTTPException(status_code=404, detail="分组不存在。")
+    if not database.rename_author(author_id, payload.name):
+        raise HTTPException(status_code=400, detail="分组名不能为空。")
+    return {"author": database.get_author(author_id)}
+
+
+@app.delete("/api/authors/{author_id}")
+def delete_author(author_id: str) -> dict:
+    """删分组。组里还有课程就拒绝，不让课程被静默挪到别的老师名下。"""
+    ok, courses = database.delete_author(author_id)
+    if ok:
+        return {"deleted": True}
+    if courses:
+        raise HTTPException(
+            status_code=400,
+            detail=f"这个分组里还有 {courses} 门课程，先把课程移走或删掉再删分组。",
+        )
+    raise HTTPException(status_code=404, detail="分组不存在。")
 
 
 @app.patch("/api/courses/{course_id}")
 def rename_course(course_id: str, payload: CourseRename) -> dict:
     if not database.get_course(course_id):
         raise HTTPException(status_code=404, detail="课程不存在。")
-    if not database.rename_course(course_id, payload.name):
+    # 同一个接口兼职改名与换分组：前端两个菜单项都打到这里。
+    if payload.author_id is not None:
+        if not database.move_course_to_author(course_id, payload.author_id):
+            raise HTTPException(status_code=400, detail="目标分组不存在。")
+    if payload.name is not None and not database.rename_course(course_id, payload.name):
         raise HTTPException(status_code=400, detail="课程名不能为空。")
     return {"course": database.get_course(course_id)}
 

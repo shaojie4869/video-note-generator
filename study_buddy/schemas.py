@@ -38,6 +38,8 @@ class JobCreate(BaseModel):
     force: bool = False
     # 生成前指定的课程；留空表示交给自动归组
     course_id: str = ""
+    # 自动建课时归到哪个老师分组；留空表示第一个分组
+    author_id: str = ""
 
 
 class BatchJobCreate(BaseModel):
@@ -48,10 +50,22 @@ class BatchJobCreate(BaseModel):
 
 class CourseCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
+    # 新课程挂在哪个老师分组下；留空表示第一个分组
+    author_id: str = ""
+
+
+class AuthorCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+class AuthorRename(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
 
 
 class CourseRename(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+    name: str | None = Field(default=None, max_length=120)
+    # 传了就把课程挪到另一分组（同一接口兼职「移动」）
+    author_id: str | None = None
 
 
 class MessageResponse(BaseModel):

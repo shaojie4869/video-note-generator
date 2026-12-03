@@ -119,6 +119,7 @@ class JobManager:
                 payload.source_ref.strip(),
                 title,
                 payload.entry_index,
+                getattr(payload, "author_id", "") or "",
             )
         job = await asyncio.to_thread(
             self.db.create_job,

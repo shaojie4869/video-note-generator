@@ -357,3 +357,62 @@ def test_point_notes_endpoints_roundtrip(tmp_path, monkeypatch):
             "/api/jobs/not-a-job/point-notes", headers=HEADERS, json={"key": "x", "content": "y"}
         ).status_code == 404
         client.delete(f"/api/jobs/{job['id']}", headers=HEADERS)
+
+
+def _create_author(client, name):
+    response = client.post("/api/authors", headers=HEADERS, json={"name": name})
+    assert response.status_code == 200
+    return response.json()["author"]
+
+
+def test_author_groups_wrap_courses_and_guard_delete():
+    with TestClient(application.app, base_url="http://127.0.0.1:8765") as client:
+        author = _create_author(client, "分组测试-老师")
+        listing = client.get("/api/courses", headers=HEADERS).json()
+        assert any(item["id"] == author["id"] for item in listing["authors"])
+
+        course = client.post(
+            "/api/courses",
+            headers=HEADERS,
+            json={"name": "分组测试-课程", "author_id": author["id"]},
+        ).json()["course"]
+        assert course["author_id"] == author["id"]
+
+        # 组里还有课程时不允许删分组
+        assert client.delete(f"/api/authors/{author['id']}", headers=HEADERS).status_code == 400
+
+        default_id = client.get("/api/courses", headers=HEADERS).json()["authors"][0]["id"]
+        moved = client.patch(
+            f"/api/courses/{course['id']}", headers=HEADERS, json={"author_id": default_id}
+        )
+        assert moved.status_code == 200
+        assert moved.json()["course"]["author_id"] == default_id
+
+        assert client.delete(f"/api/authors/{author['id']}", headers=HEADERS).status_code == 200
+        client.delete(f"/api/courses/{course['id']}", headers=HEADERS)
+
+
+def test_author_rename_and_duplicate_creation():
+    with TestClient(application.app, base_url="http://127.0.0.1:8765") as client:
+        author = _create_author(client, "分组测试-重名")
+        again = _create_author(client, "分组测试-重名")
+        assert author["id"] == again["id"]
+
+        renamed = client.patch(
+            f"/api/authors/{author['id']}", headers=HEADERS, json={"name": "分组测试-改名后"}
+        )
+        assert renamed.status_code == 200
+        assert renamed.json()["author"]["name"] == "分组测试-改名后"
+        client.delete(f"/api/authors/{author['id']}", headers=HEADERS)
+
+
+def test_course_rejects_unknown_author():
+    with TestClient(application.app, base_url="http://127.0.0.1:8765") as client:
+        course = client.post(
+            "/api/courses", headers=HEADERS, json={"name": "分组测试-野课程"}
+        ).json()["course"]
+        response = client.patch(
+            f"/api/courses/{course['id']}", headers=HEADERS, json={"author_id": "not-exist"}
+        )
+        assert response.status_code == 400
+        client.delete(f"/api/courses/{course['id']}", headers=HEADERS)

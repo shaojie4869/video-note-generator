@@ -18,6 +18,17 @@ const PROVIDER_LABELS = {
   api: 'API'
 };
 
+const AUTHOR_COLLAPSED_KEY = 'sb.authorCollapsed';
+
+function loadAuthorCollapsed() {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(AUTHOR_COLLAPSED_KEY) || '[]');
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch (error) {
+    return new Set();
+  }
+}
+
 const state = {
   sourceType: 'local',
   // 本地支持一次选多个文件；每一项 {path, title}
@@ -27,6 +38,13 @@ const state = {
   system: null,
   jobs: [],
   courses: [],
+  // 老师 / 来源分组：课程挂在这些分组下，用来自定义区分不同老师的同一门课
+  authors: [],
+  // 展开状态按分组 id 记在 localStorage，刷新后保持
+  authorCollapsed: loadAuthorCollapsed(),
+  authorSelectSignature: '',
+  // 新建任务时选中的分组；空表示用第一个分组
+  authorId: '',
   // 右侧当前显示哪个视图：home / course / job / records
   view: 'home',
   currentCourseId: '',
@@ -91,6 +109,7 @@ function init() {
     'source-hint', 'start-button', 'course-count', 'course-refresh-status', 'course-empty', 'course-list',
     'sidebar-toggle', 'sidebar-backdrop', 'course-panel',
     'course-select', 'course-new', 'course-hint', 'records-open', 'records-entry-meta',
+    'author-select', 'author-new', 'author-add', 'author-label',
     'course-view', 'course-title', 'course-meta', 'course-more', 'course-active', 'course-notes', 'course-notes-empty',
     'records-view', 'records-meta', 'records-list', 'usage-badge', 'card-menu',
     'note-search', 'note-search-clear', 'search-view', 'search-title', 'search-meta', 'search-results', 'hl-palette',
@@ -179,6 +198,19 @@ function bindEvents() {
   elements.bilibiliEntries.addEventListener('change', handleBilibiliEntryChange);
   elements.startButton.addEventListener('click', startNewJob);
   elements.courseNew.addEventListener('click', beginNewCourse);
+  elements.authorNew.addEventListener('click', (event) => {
+    // 不阻止冒泡的话，点击会继续传到 document 的「点菜单外面就关」，
+    // 刚弹出的输入菜单会被立刻关掉（和删除课程的二次确认是同一类坑）
+    event.stopPropagation();
+    createAuthor();
+  });
+  elements.authorAdd.addEventListener('click', (event) => {
+    event.stopPropagation();
+    createAuthor();
+  });
+  elements.authorSelect.addEventListener('change', () => {
+    state.authorId = elements.authorSelect.value;
+  });
   elements.courseSelect.addEventListener('change', () => {
     // 手动选过课程就不再显示「自动：xx」；切回自动时立即重新算一次归属
     if (!elements.courseSelect.value) {
@@ -580,6 +612,7 @@ function updateBilibiliCount() {
 
 function buildPayloads() {
   const courseId = elements.courseSelect.value || '';
+  const authorId = (elements.authorSelect && elements.authorSelect.value) || state.authorId || '';
   if (state.sourceType === 'local') {
     return state.local.files.map((file) => ({
       source_type: 'local',
@@ -587,7 +620,8 @@ function buildPayloads() {
       title: file.title,
       entry_index: 0,
       force: false,
-      course_id: courseId
+      course_id: courseId,
+      author_id: authorId
     }));
   }
   const info = state.bilibili.info;
@@ -600,7 +634,8 @@ function buildPayloads() {
     title: entry.title || info.title,
     entry_index: bilibiliEntryIndex(entry, 0),
     force: false,
-    course_id: courseId
+    course_id: courseId,
+    author_id: authorId
   }));
 }
 
@@ -1076,8 +1111,10 @@ async function refreshCourses({ initial = false } = {}) {
   try {
     const result = await api('/api/courses');
     state.courses = Array.isArray(result.courses) ? result.courses : [];
+    state.authors = Array.isArray(result.authors) ? result.authors : [];
     state.miscId = result.misc_id || 'misc';
     renderCourses();
+    renderAuthorsSelect();
     renderCourseSelect();
     elements.courseRefreshStatus.textContent = '每 2 秒自动刷新';
     elements.courseRefreshStatus.classList.remove('is-error');
@@ -1098,45 +1135,188 @@ function renderCourses() {
   elements.courseEmpty.hidden = courses.length > 0;
   elements.courseList.hidden = courses.length === 0;
   const fragment = document.createDocumentFragment();
-  courses.forEach((course) => {
-    const item = document.createElement('li');
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'course-item';
-    button.classList.toggle('is-active', course.id === state.currentCourseId);
-    button.setAttribute('aria-label', `查看课程：${course.name}`);
 
-    const name = document.createElement('div');
-    name.className = 'course-name';
-    const label = document.createElement('span');
-    label.textContent = course.name;
-    name.appendChild(label);
-    if (course.unread > 0) {
-      const dot = document.createElement('span');
-      dot.className = 'course-unread';
-      dot.title = `${course.unread} 条新笔记`;
-      name.appendChild(dot);
+  // 后端还没重启（/api/health 里没有 authors）时退回扁平列表，
+  // 否则前端会去建分组、调不存在的接口。
+  if (!backendSupports('authors')) {
+    courses.forEach((course) => fragment.appendChild(courseItemElement(course)));
+    elements.courseList.replaceChildren(fragment);
+    elements.recordsEntryMeta.textContent = state.jobs.length
+      ? `共 ${state.jobs.length} 条`
+      : '按时间查看';
+    return;
+  }
+
+  // 「杂项」是兜底容器，不属于任何老师，固定挂在分组下面
+  const regular = courses.filter((course) => course.kind !== 'misc');
+  const misc = courses.filter((course) => course.kind === 'misc');
+
+  const buckets = new Map(state.authors.map((author) => [author.id, []]));
+  const orphans = [];
+  regular.forEach((course) => {
+    const bucket = buckets.get(course.author_id);
+    if (bucket) {
+      bucket.push(course);
+    } else {
+      orphans.push(course);
     }
-
-    const meta = document.createElement('div');
-    meta.className = 'course-meta';
-    const running = courseActiveJobs(course.id).length;
-    const bits = [course.note_count > 0 ? `${course.note_count} 条笔记` : '暂无笔记'];
-    if (running) {
-      bits.push(`${running} 个生成中`);
-      meta.classList.add('is-running');
-    }
-    meta.textContent = bits.join(' · ');
-
-    button.append(name, meta);
-    button.addEventListener('click', () => openCourse(course.id));
-    item.appendChild(button);
-    fragment.appendChild(item);
   });
+
+  // 分组顺序跟随后端（按创建时间）；空分组也显示，方便先建组再生成
+  state.authors.forEach((author) => {
+    fragment.appendChild(authorGroupElement(author, buckets.get(author.id) || []));
+  });
+  if (orphans.length) {
+    fragment.appendChild(authorGroupElement({ id: '', name: '未分组', course_count: orphans.length }, orphans));
+  }
+  misc.forEach((course) => fragment.appendChild(courseItemElement(course)));
+
   elements.courseList.replaceChildren(fragment);
   elements.recordsEntryMeta.textContent = state.jobs.length
     ? `共 ${state.jobs.length} 条`
     : '按时间查看';
+}
+
+function courseItemElement(course) {
+  const item = document.createElement('li');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'course-item';
+  button.classList.toggle('is-active', course.id === state.currentCourseId);
+  button.setAttribute('aria-label', `查看课程：${course.name}`);
+
+  const name = document.createElement('div');
+  name.className = 'course-name';
+  const label = document.createElement('span');
+  label.textContent = course.name;
+  name.appendChild(label);
+  if (course.unread > 0) {
+    const dot = document.createElement('span');
+    dot.className = 'course-unread';
+    dot.title = `${course.unread} 条新笔记`;
+    name.appendChild(dot);
+  }
+
+  const meta = document.createElement('div');
+  meta.className = 'course-meta';
+  const running = courseActiveJobs(course.id).length;
+  const bits = [course.note_count > 0 ? `${course.note_count} 条笔记` : '暂无笔记'];
+  if (running) {
+    bits.push(`${running} 个生成中`);
+    meta.classList.add('is-running');
+  }
+  meta.textContent = bits.join(' · ');
+
+  button.append(name, meta);
+  button.addEventListener('click', () => openCourse(course.id));
+  item.appendChild(button);
+  return item;
+}
+
+function authorGroupElement(author, courses) {
+  const item = document.createElement('li');
+  item.className = 'author-group';
+  item.dataset.authorId = author.id;
+  const collapsed = state.authorCollapsed.has(author.id);
+  item.classList.toggle('is-collapsed', collapsed);
+
+  const head = document.createElement('div');
+  head.className = 'author-head';
+
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'author-toggle';
+  toggle.setAttribute('aria-expanded', String(!collapsed));
+
+  const chevron = document.createElement('span');
+  chevron.className = 'author-chevron';
+  chevron.setAttribute('aria-hidden', 'true');
+  const name = document.createElement('span');
+  name.className = 'author-name';
+  name.textContent = author.name;
+  const count = document.createElement('span');
+  count.className = 'author-count';
+  count.textContent = String(courses.length);
+  toggle.append(chevron, name, count);
+  toggle.addEventListener('click', () => {
+    if (state.authorCollapsed.has(author.id)) {
+      state.authorCollapsed.delete(author.id);
+    } else {
+      state.authorCollapsed.add(author.id);
+    }
+    saveAuthorCollapsed();
+    renderCourses();
+  });
+
+  head.appendChild(toggle);
+
+  if (author.id) {
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'author-more';
+    more.textContent = '⋯';
+    more.title = '重命名 / 删除分组';
+    more.setAttribute('aria-label', `分组操作：${author.name}`);
+    more.addEventListener('click', (event) => {
+      event.stopPropagation();
+      openAuthorMenu(author, more);
+    });
+    head.appendChild(more);
+  }
+  item.appendChild(head);
+
+  const list = document.createElement('ul');
+  list.className = 'author-courses';
+  if (collapsed) {
+    list.hidden = true;
+  }
+  if (courses.length) {
+    courses.forEach((course) => list.appendChild(courseItemElement(course)));
+  } else {
+    const empty = document.createElement('li');
+    empty.className = 'author-empty';
+    empty.textContent = '还没有课程';
+    list.appendChild(empty);
+  }
+  item.appendChild(list);
+  return item;
+}
+
+function renderAuthorsSelect() {
+  const select = elements.authorSelect;
+  if (!select) {
+    return;
+  }
+  if (!backendSupports('authors')) {
+    // 旧后端没有分组概念：把这两个控件藏起来，避免点了报错
+    select.hidden = true;
+    if (elements.authorNew) {
+      elements.authorNew.hidden = true;
+    }
+    if (elements.authorLabel) {
+      elements.authorLabel.hidden = true;
+    }
+    return;
+  }
+  const signature = state.authors.map((author) => `${author.id}:${author.name}`).join('|');
+  if (signature === state.authorSelectSignature) {
+    return;
+  }
+  state.authorSelectSignature = signature;
+  const previous = select.value || state.authorId;
+  const fragment = document.createDocumentFragment();
+  state.authors.forEach((author) => {
+    const option = document.createElement('option');
+    option.value = author.id;
+    option.textContent = author.name;
+    fragment.appendChild(option);
+  });
+  select.replaceChildren(fragment);
+  const keep = state.authors.some((author) => author.id === previous)
+    ? previous
+    : (state.authors[0] || {}).id || '';
+  select.value = keep;
+  state.authorId = keep;
 }
 
 async function openCourse(courseId) {
@@ -1550,7 +1730,7 @@ function openNoteMenu(jobId, anchor) {
     if (course.id === state.currentCourseId) {
       return;
     }
-    fragment.appendChild(menuItem(course.name, () => moveNote(jobId, course.id, course.name)));
+    fragment.appendChild(menuItem(courseLabel(course), () => moveNote(jobId, course.id, course.name)));
   });
 
   menu.replaceChildren(fragment);
@@ -1572,6 +1752,175 @@ function positionCardMenu(anchor) {
   menu.style.top = `${top}px`;
 }
 
+function saveAuthorCollapsed() {
+  try {
+    window.localStorage.setItem(
+      AUTHOR_COLLAPSED_KEY,
+      JSON.stringify([...state.authorCollapsed])
+    );
+  } catch (error) {
+    // 隐私模式下写不进去，折叠状态就不持久化了，不影响使用
+  }
+}
+
+// 菜单里内嵌一个输入框：WebView 对 window.prompt 支持不确定，
+// 而侧栏列表每 2 秒会被轮询重绘，内联输入放在列表里会被刷掉，放菜单里才稳。
+function promptInMenu(anchor, { title, value = '', placeholder = '', commitLabel = '保存', onCommit }) {
+  const fragment = document.createDocumentFragment();
+  const tip = document.createElement('div');
+  tip.className = 'card-menu-hint';
+  tip.textContent = title;
+  fragment.appendChild(tip);
+
+  const input = document.createElement('input');
+  input.className = 'input text-menu-input';
+  input.type = 'text';
+  input.maxLength = 60;
+  input.value = value;
+  input.placeholder = placeholder;
+  fragment.appendChild(input);
+
+  const submit = document.createElement('button');
+  submit.type = 'button';
+  submit.className = 'text-menu-item';
+  submit.textContent = commitLabel;
+  fragment.appendChild(submit);
+  fragment.appendChild(menuItem('取消', () => {}));
+
+  elements.cardMenu.replaceChildren(fragment);
+  elements.cardMenu.hidden = false;
+  positionCardMenu(anchor);
+  input.focus();
+  input.select();
+
+  const run = async () => {
+    const next = input.value.trim();
+    closeNoteMenu();
+    if (!next) {
+      return;
+    }
+    await onCommit(next);
+  };
+  submit.addEventListener('click', (event) => {
+    event.stopPropagation();
+    run();
+  });
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      run();
+    }
+  });
+}
+
+function createAuthor() {
+  promptInMenu(elements.authorAdd, {
+    title: '新建老师分组',
+    placeholder: '例如：王道 / baokaay',
+    commitLabel: '创建分组',
+    onCommit: async (name) => {
+      try {
+        const result = await api('/api/authors', {
+          method: 'POST',
+          body: JSON.stringify({ name })
+        });
+        if (result.author) {
+          state.authorId = result.author.id;
+        }
+        await refreshCourses();
+        showToast(`已创建分组「${result.author ? result.author.name : name}」。`, 'success');
+      } catch (error) {
+        showToast(error.message, 'error');
+      }
+    }
+  });
+}
+
+function openAuthorMenu(author, anchor) {
+  const fragment = document.createDocumentFragment();
+  fragment.appendChild(menuItem('重命名分组', () => startRenameAuthor(author, anchor)));
+
+  const sep = document.createElement('div');
+  sep.className = 'card-menu-sep';
+  fragment.appendChild(sep);
+
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'text-menu-item is-danger';
+  remove.textContent = '删除分组';
+  fragment.appendChild(remove);
+
+  const hint = document.createElement('div');
+  hint.className = 'card-menu-hint';
+  hint.textContent = author.course_count
+    ? `组内还有 ${author.course_count} 门课程，需先移走或删除`
+    : '组内没有课程';
+  fragment.appendChild(hint);
+
+  remove.addEventListener('click', (event) => {
+    event.stopPropagation();
+    closeNoteMenu();
+    removeAuthor(author);
+  });
+
+  elements.cardMenu.replaceChildren(fragment);
+  elements.cardMenu.hidden = false;
+  positionCardMenu(anchor);
+}
+
+function startRenameAuthor(author, anchor) {
+  promptInMenu(anchor, {
+    title: `重命名「${author.name}」`,
+    value: author.name,
+    commitLabel: '保存',
+    onCommit: async (name) => {
+      try {
+        await api(`/api/authors/${encodeURIComponent(author.id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ name })
+        });
+        await refreshCourses();
+        showToast('分组已重命名。', 'success');
+      } catch (error) {
+        showToast(error.message, 'error');
+      }
+    }
+  });
+}
+
+async function removeAuthor(author) {
+  try {
+    await api(`/api/authors/${encodeURIComponent(author.id)}`, { method: 'DELETE' });
+    await refreshCourses();
+    showToast(`分组「${author.name}」已删除。`, 'success');
+  } catch (error) {
+    showToast(error.message, 'error');
+  }
+}
+
+async function moveCourseToAuthor(course, author) {
+  try {
+    await api(`/api/courses/${encodeURIComponent(course.id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ author_id: author.id })
+    });
+    if (state.currentCourseId === course.id) {
+      state.currentCourse = { ...course, author_id: author.id };
+    }
+    await refreshCourses();
+    showToast(`「${course.name}」已移到「${author.name}」。`, 'success');
+  } catch (error) {
+    showToast(error.message, 'error');
+  }
+}
+
+// 同名课程在不同老师下都可能存在，列表里重名时带上分组名区分
+function courseLabel(course) {
+  const duplicated = state.courses.filter((item) => item.name === course.name).length > 1;
+  const author = state.authors.find((item) => item.id === course.author_id);
+  return duplicated && author ? `${author.name} · ${course.name}` : course.name;
+}
+
 function openCourseMenu(anchor) {
   const course = state.currentCourse;
   if (!course) {
@@ -1579,6 +1928,20 @@ function openCourseMenu(anchor) {
   }
   const fragment = document.createDocumentFragment();
   fragment.appendChild(menuItem('重命名课程', startRenameCourse));
+
+  // 换分组：课程是老师下方那一层，误归组后要能改
+  const others = state.authors.filter((author) => author.id !== course.author_id);
+  if (course.kind !== 'misc' && others.length) {
+    const label = document.createElement('div');
+    label.className = 'card-menu-hint';
+    label.textContent = '移到分组';
+    fragment.appendChild(label);
+    others.forEach((author) => {
+      fragment.appendChild(
+        menuItem(author.name, () => moveCourseToAuthor(course, author))
+      );
+    });
+  }
 
   const sep = document.createElement('div');
   sep.className = 'card-menu-sep';
@@ -1880,7 +2243,7 @@ function beginNewCourse() {
     try {
       const result = await api('/api/courses', {
         method: 'POST',
-        body: JSON.stringify({ name })
+        body: JSON.stringify({ name, author_id: state.authorId || '' })
       });
       endNewCourse(input);
       await refreshCourses();
