@@ -108,7 +108,7 @@ function init() {
     'bilibili-entries', 'bilibili-select-all', 'bilibili-clear',
     'source-hint', 'start-button', 'course-count', 'course-refresh-status', 'course-empty', 'course-list',
     'sidebar-toggle', 'sidebar-backdrop', 'course-panel',
-    'course-select', 'course-new', 'course-hint', 'records-open', 'records-entry-meta',
+    'course-select', 'course-new', 'course-hint', 'course-label', 'records-open', 'records-entry-meta',
     'author-select', 'author-new', 'author-add', 'author-label',
     'course-view', 'course-title', 'course-meta', 'course-more', 'course-resort', 'course-active', 'course-notes', 'course-notes-empty',
     'records-view', 'records-meta', 'records-list', 'usage-badge', 'card-menu',
@@ -210,6 +210,9 @@ function bindEvents() {
   });
   elements.authorSelect.addEventListener('change', () => {
     state.authorId = elements.authorSelect.value;
+    // 分组一变，②里的课程要立刻换成这一组的，否则用户会从别的组的课里挑
+    renderCourseSelect();
+    suggestCourse();
   });
   elements.courseSelect.addEventListener('change', () => {
     // 手动选过课程就不再显示「自动：xx」；切回自动时立即重新算一次归属
@@ -1360,6 +1363,14 @@ function renderAuthorsSelect() {
     if (elements.authorLabel) {
       elements.authorLabel.hidden = true;
     }
+    // 没有分组概念，就没有「①→②」这层联动，标签退回旧说法，别留着指向不存在的①
+    if (elements.courseLabel) {
+      elements.courseLabel.textContent = '归入课程';
+    }
+    if (elements.courseHint) {
+      elements.courseHint.textContent =
+        '自动识别：本地按所在目录、B 站按分P；识别不出会放进「杂项」。';
+    }
     return;
   }
   const signature = state.authors.map((author) => `${author.id}:${author.name}`).join('|');
@@ -2241,7 +2252,16 @@ function renderCourseSelect() {
   if (!select) {
     return;
   }
-  const signature = state.courses.map((course) => `${course.id}:${course.name}`).join('|');
+  // 课程列表跟着分组走：先选①分组，②里只出现这个分组下的课。
+  // 旧后端没有分组概念，就退回「列出全部课程」的老行为。
+  const supportsAuthors = backendSupports('authors');
+  const authorId = supportsAuthors ? String(state.authorId || '') : '';
+  const courses = supportsAuthors
+    ? state.courses.filter((course) => String(course.author_id || '') === authorId)
+    : state.courses.slice();
+  const signature = `${authorId}::${courses
+    .map((course) => `${course.id}:${course.name}`)
+    .join('|')}`;
   if (signature === state.courseSelectSignature) {
     return;
   }
@@ -2256,15 +2276,31 @@ function renderCourseSelect() {
   // 轮询会每 2 秒重建一次，自动项的文字要保留，否则「自动：某课程」会被刷回默认
   auto.textContent = autoLabel;
   fragment.appendChild(auto);
-  state.courses.forEach((course) => {
+  courses.forEach((course) => {
     const option = document.createElement('option');
     option.value = course.id;
     option.textContent = course.name;
     fragment.appendChild(option);
   });
   select.replaceChildren(fragment);
-  if (previous && Array.from(select.options).some((option) => option.value === previous)) {
-    select.value = previous;
+  // 换了分组，原来选中的课不在本组里就退回「自动」，不能悄悄落到别的分组
+  select.value = courses.some((course) => course.id === previous) ? previous : '';
+  updateCourseHint(courses.length, supportsAuthors);
+}
+
+function updateCourseHint(courseCount, supportsAuthors) {
+  if (!elements.courseHint) {
+    return;
+  }
+  if (!supportsAuthors) {
+    elements.courseHint.textContent =
+      '自动识别：本地按所在目录、B 站按分P；识别不出会放进「杂项」。';
+    return;
+  }
+  if (courseCount) {
+    elements.courseHint.textContent = '只列①分组下的课程。';
+  } else {
+    elements.courseHint.textContent = '这个分组还没有课程：点「新建」，或选「自动识别」按目录建课。';
   }
 }
 
@@ -2287,17 +2323,36 @@ async function suggestCourse() {
       title: payload.title || ''
     });
     const result = await api(`/api/courses/suggest?${query.toString()}`);
-    const suffix = payloads.length > 1 ? ` 等 ${payloads.length} 个` : '';
     if (elements.courseSelect.value !== '') {
       // 用户手动选过课程就尊重它，不要被自动建议覆盖
       return;
     }
     // 只改「自动」那一项的文字，不把下拉框钉到某门课上：
     // 一旦 value 被写成具体课程，它就不再是自动模式，下一批别的视频会跟着归错课程。
-    auto.textContent = result.name ? `自动：${result.name}${suffix}` : '自动：杂项';
+    auto.textContent = autoLabelFor(result, payloads.length);
   } catch (error) {
     auto.textContent = '自动识别';
   }
+}
+
+/** 「自动：xx」的文字。命中的课在别的分组时要说明，否则用户以为会落进①选的分组。 */
+function autoLabelFor(result, count) {
+  if (!result || !result.name) {
+    return '自动识别';
+  }
+  if (result.kind === 'misc') {
+    return '自动：杂项';
+  }
+  const suffix = count > 1 ? ` 等 ${count} 个` : '';
+  const target = result.course_id
+    ? state.courses.find((course) => course.id === result.course_id)
+    : null;
+  const targetAuthor = target ? String(target.author_id || '') : '';
+  if (targetAuthor && targetAuthor !== String(state.authorId || '')) {
+    const author = state.authors.find((item) => item.id === targetAuthor);
+    return `自动：${result.name}（在「${author ? author.name : '其他'}」分组）`;
+  }
+  return `自动：${result.name}${suffix}`;
 }
 
 function endNewCourse(input) {

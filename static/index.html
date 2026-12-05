@@ -96,18 +96,18 @@
           </div>
 
           <div class="source-submit">
-            <label class="field-label" for="author-select" id="author-label">老师 / 分组</label>
+            <label class="field-label" for="author-select" id="author-label">① 老师 / 分组</label>
             <div class="inline-form">
               <select id="author-select" class="input"></select>
               <button id="author-new" class="button button-secondary" type="button">新建</button>
             </div>
-            <p class="field-help">新课程会挂在这个分组下，用来区分不同老师讲同一门课；已有课程可在左侧分组里移动。</p>
-            <label class="field-label" for="course-select">归入课程</label>
+            <p class="field-help">区分不同老师讲同一门课。</p>
+            <label class="field-label" for="course-select" id="course-label">② 该分组的课程</label>
             <div class="inline-form">
               <select id="course-select" class="input"></select>
               <button id="course-new" class="button button-secondary" type="button">新建</button>
             </div>
-            <p id="course-hint" class="field-help">自动识别：本地按所在目录、B 站按分P；识别不出会放进「杂项」，生成后仍可调整。</p>
+            <p id="course-hint" class="field-help">只列①分组下的课程。</p>
             <p id="source-hint">请先选择一个本地视频文件。</p>
             <button id="start-button" class="button button-primary button-large" type="button" disabled>开始生成总结</button>
             <p class="history-note">笔记按课程归档，关闭页面后仍可查看。</p>

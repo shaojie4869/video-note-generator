@@ -508,6 +508,12 @@ a {
   font-size: 13px;
 }
 
+/* 「① 分组 → ② 该分组的课程」是一条链，第二步要跟第一步拉开一点距离，
+   否则看起来像 ① 的说明文字下面又贴了一行标题 */
+.source-submit .field-help + .field-label {
+  margin-top: 12px;
+}
+
 .history-note {
   margin: 12px 0 0;
   font-size: 11px;
