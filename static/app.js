@@ -3653,12 +3653,92 @@ async function loadPointNotes(jobId) {
   }
 }
 
+/** 「我的理解」的按钮 + 输入面板。知识点和自测题共用一套，行为才不会两边不一样。 */
+function mountPointEditor(section, jobId, key, titleText) {
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'kp-toggle kp-ui';
+  toggle.title = '展开/收起自己写的理解（自动保存）';
+  toggle.setAttribute('aria-expanded', 'false');
+  const label = document.createElement('span');
+  label.textContent = '我的理解';
+  toggle.appendChild(label);
+
+  const panel = document.createElement('div');
+  panel.className = 'kp-panel kp-ui';
+  panel.hidden = true;
+  const head = document.createElement('div');
+  head.className = 'kp-panel-head';
+  const title = document.createElement('span');
+  title.textContent = titleText;
+  const status = document.createElement('span');
+  status.className = 'kp-status';
+  status.dataset.status = 'idle';
+  head.append(title, status);
+
+  const input = document.createElement('textarea');
+  input.className = 'kp-input';
+  input.rows = 3;
+  input.spellcheck = false;
+  input.placeholder = '写下自己的理解、疑问、和已学内容的联系…（停止输入后自动保存）';
+  panel.append(head, input);
+  section.append(toggle, panel);
+
+  let timer = 0;
+  const refreshMark = () => {
+    toggle.classList.toggle('has-note', Boolean(input.value.trim()));
+  };
+  const save = async () => {
+    timer = 0;
+    status.dataset.status = 'saving';
+    try {
+      await api(`/api/jobs/${encodeURIComponent(jobId)}/point-notes`, {
+        method: 'PUT',
+        body: JSON.stringify({ key, content: input.value })
+      });
+      // 同步本地缓存：同一篇笔记重新渲染时（切模块、刷新详情）要能立刻回填，
+      // 否则会读到「第一次打开时还没有内容」的旧缓存，看起来像没保存成功。
+      if (state.pointNotes.jobId !== jobId) {
+        state.pointNotes = { jobId, map: {} };
+      }
+      if (input.value.trim()) {
+        state.pointNotes.map[key] = { point_key: key, content: input.value };
+      } else {
+        delete state.pointNotes.map[key];
+      }
+      refreshMark();
+      status.dataset.status = input.value.trim() ? 'saved' : 'idle';
+    } catch (error) {
+      status.dataset.status = 'error';
+      showToast(error.message || '保存失败，请稍后再试。', 'error');
+    }
+  };
+  input.addEventListener('input', () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(save, 700);
+  });
+  input.addEventListener('blur', () => {
+    if (timer) {
+      window.clearTimeout(timer);
+      save();
+    }
+  });
+  toggle.addEventListener('click', () => {
+    const open = panel.hidden;
+    panel.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    section.classList.toggle('is-open', open);
+    if (open) {
+      input.focus();
+    }
+  });
+}
+
 function decoratePointNotes(container, jobId) {
   const groups = collectPointGroups(container);
   if (!groups.length) {
     return;
   }
-  container.dataset.noteJob = jobId || '';
   const used = new Map();
   groups.forEach((group) => {
     const base = pointKeyOf(group.heading) || '知识点';
@@ -3672,85 +3752,86 @@ function decoratePointNotes(container, jobId) {
     group.heading.parentNode.insertBefore(section, group.heading);
     group.nodes.forEach((node) => section.appendChild(node));
 
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'kp-toggle kp-ui';
-    toggle.title = '展开/收起自己写的理解（自动保存）';
-    toggle.setAttribute('aria-expanded', 'false');
-    const label = document.createElement('span');
-    label.textContent = '我的理解';
-    toggle.appendChild(label);
-
-    const panel = document.createElement('div');
-    panel.className = 'kp-panel kp-ui';
-    panel.hidden = true;
-    const head = document.createElement('div');
-    head.className = 'kp-panel-head';
-    const title = document.createElement('span');
-    title.textContent = `我的理解 · ${base}`;
-    const status = document.createElement('span');
-    status.className = 'kp-status';
-    status.dataset.status = 'idle';
-    head.append(title, status);
-
-    const input = document.createElement('textarea');
-    input.className = 'kp-input';
-    input.rows = 3;
-    input.spellcheck = false;
-    input.placeholder = '写下自己的理解、疑问、和已学内容的联系…（停止输入后自动保存）';
-    panel.append(head, input);
-    section.append(toggle, panel);
-
-    let timer = 0;
-    const refreshMark = () => {
-      toggle.classList.toggle('has-note', Boolean(input.value.trim()));
-    };
-    const save = async () => {
-      timer = 0;
-      status.dataset.status = 'saving';
-      try {
-        await api(`/api/jobs/${encodeURIComponent(jobId)}/point-notes`, {
-          method: 'PUT',
-          body: JSON.stringify({ key, content: input.value })
-        });
-        // 同步本地缓存：同一篇笔记重新渲染时（切模块、刷新详情）要能立刻回填，
-        // 否则会读到「第一次打开时还没有内容」的旧缓存，看起来像没保存成功。
-        if (state.pointNotes.jobId !== jobId) {
-          state.pointNotes = { jobId, map: {} };
-        }
-        if (input.value.trim()) {
-          state.pointNotes.map[key] = { point_key: key, content: input.value };
-        } else {
-          delete state.pointNotes.map[key];
-        }
-        refreshMark();
-        status.dataset.status = input.value.trim() ? 'saved' : 'idle';
-      } catch (error) {
-        status.dataset.status = 'error';
-        showToast(error.message || '保存失败，请稍后再试。', 'error');
-      }
-    };
-    input.addEventListener('input', () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(save, 700);
-    });
-    input.addEventListener('blur', () => {
-      if (timer) {
-        window.clearTimeout(timer);
-        save();
-      }
-    });
-    toggle.addEventListener('click', () => {
-      const open = panel.hidden;
-      panel.hidden = !open;
-      toggle.setAttribute('aria-expanded', String(open));
-      section.classList.toggle('is-open', open);
-      if (open) {
-        input.focus();
-      }
-    });
+    mountPointEditor(section, jobId, key, `我的理解 · ${base}`);
   });
+}
 
+/**
+ * 自测题逐题收集。
+ *
+ * 两种写法都要认：新笔记是「**1. 题目**」段落 + 紧跟的答案折叠块；
+ * 旧笔记是「## 复习自测」下面的有序列表。答案折叠块不单独成题，跟着它的题目走。
+ */
+function collectSelfTestItems(container) {
+  const items = [];
+  let inside = false;
+  Array.from(container.children).forEach((node) => {
+    if (node.tagName === 'H2') {
+      inside = /自测/.test(node.textContent || '');
+      return;
+    }
+    if (!inside) {
+      return;
+    }
+    if (node.tagName === 'OL') {
+      // 旧写法：一题一个 li，答案可能嵌在 li 里的子列表
+      Array.from(node.children).forEach((li) => {
+        if (li.tagName === 'LI' && (li.textContent || '').trim()) {
+          items.push({ anchor: li, last: li, numberText: '' });
+        }
+      });
+      return;
+    }
+    if (node.tagName !== 'P') {
+      return;
+    }
+    const text = (node.textContent || '').trim();
+    // 只认题干以「1. / 1、/ 1)」开头的段落，答案段落（1. 答案）在 details 里，不会被扫到
+    if (!/^\d{1,2}\s*[.、)．]/.test(text)) {
+      return;
+    }
+    // 题目块一直延伸到紧随其后的答案折叠块为止，按钮要放在答案下面
+    let last = node;
+    let cursor = node.nextElementSibling;
+    while (cursor && !/^H[12]$/.test(cursor.tagName)) {
+      last = cursor;
+      if (cursor.tagName === 'DETAILS') {
+        break;
+      }
+      cursor = cursor.nextElementSibling;
+    }
+    items.push({ anchor: node, last, numberText: text.split(/[.、)．]/)[0] });
+  });
+  return items;
+}
+
+function decorateSelfTestNotes(container, jobId) {
+  const items = collectSelfTestItems(container);
+  if (!items.length) {
+    return;
+  }
+  items.forEach((item, index) => {
+    // 键用题号：题干一重新生成就会变，用原文当键等于每次都丢。题号是唯一稳定的锚。
+    const key = `自测题 ${index + 1}`;
+    const section = document.createElement('div');
+    section.className = 'kp-block self-test-note';
+    section.dataset.kpKey = key;
+    if (item.anchor.tagName === 'LI') {
+      // ol 里只能放 li，编辑器塞进 li 末尾，跟着这道题一起缩进
+      item.anchor.appendChild(section);
+    } else {
+      item.last.after(section);
+    }
+    mountPointEditor(section, jobId, key, `我的理解 · 第 ${index + 1} 题`);
+  });
+}
+
+/** 把所有「我的理解」的内容回填进来（知识点和自测题一起）。 */
+function fillPointNotes(container, jobId) {
+  container.dataset.noteJob = jobId || '';
+  if (!container.querySelector('.kp-block')) {
+    return;
+  }
   loadPointNotes(jobId).then((notes) => {
     // 期间可能已经切到别的笔记，别把内容填错地方
     if (container.dataset.noteJob !== (jobId || '')) {
@@ -3787,6 +3868,8 @@ function renderNoteHtml(field, markdown, jobId) {
     state.renderedSummary = markdown;
     // 先搭好「我的理解」的骨架，再贴划重点：贴高亮会遍历文本节点
     decoratePointNotes(container, jobId);
+    decorateSelfTestNotes(container, jobId);
+    fillPointNotes(container, jobId);
   }
   applyHighlights(field);
 }

@@ -3489,6 +3489,21 @@ mark.search-mark {
   box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.12);
 }
 
+/* 自测题下的「我的理解」：题干通常很长，按钮不做右上角绝对定位，
+   改为跟在答案折叠块下面，避免压住题目文字 */
+.markdown-body .self-test-note {
+  margin: -8px 0 16px;
+}
+
+.markdown-body .self-test-note > .kp-toggle {
+  position: static;
+  margin: 0;
+}
+
+.markdown-body .self-test-note > .kp-panel {
+  margin: 8px 0 0;
+}
+
 
 /* ---------- 老师分组：课程上面那一层 ---------- */
 
