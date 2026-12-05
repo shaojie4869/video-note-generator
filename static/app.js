@@ -3734,6 +3734,18 @@ function mountPointEditor(section, jobId, key, titleText) {
   });
 }
 
+/** 展开/收起某个「我的理解」。回填内容时用它，保证按钮状态和面板一致。 */
+function setPointEditorOpen(section, open) {
+  const panel = section.querySelector('.kp-panel');
+  const toggle = section.querySelector('.kp-toggle');
+  if (!panel || !toggle) {
+    return;
+  }
+  panel.hidden = !open;
+  toggle.setAttribute('aria-expanded', String(open));
+  section.classList.toggle('is-open', open);
+}
+
 function decoratePointNotes(container, jobId) {
   const groups = collectPointGroups(container);
   if (!groups.length) {
@@ -3850,6 +3862,9 @@ function fillPointNotes(container, jobId) {
       if (toggle) {
         toggle.classList.add('has-note');
       }
+      // 写过内容的默认展开，省得每次都要点一下才看得到自己的笔记；
+      // 空的保持收起，不占版面。
+      setPointEditorOpen(section, true);
     });
   });
 }
