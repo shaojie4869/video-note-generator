@@ -75,9 +75,12 @@ class MessageResponse(BaseModel):
 class HighlightCreate(BaseModel):
     """划重点：只存原文片段和位置，渲染时再贴回 DOM。"""
 
-    field: Literal["summary", "visual"] = "summary"
+    field: Literal["summary", "visual", "quiz"] = "summary"
     quote: str = Field(min_length=1, max_length=2000)
     start: int = Field(default=0, ge=0)
+    # 练习题区专用：标记属于第几道题（题号会随「按错题排序」变化，所以按题目本身的序号定位，
+    # start 是这道题内部的字符偏移，而不是整个题库的偏移）
+    anchor: str = Field(default="", max_length=32)
     color: Literal["yellow", "green", "blue", "pink"] = "yellow"
 
 

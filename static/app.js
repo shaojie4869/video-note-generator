@@ -65,8 +65,8 @@ const state = {
   renderedVisualJob: '',
   renderedVisual: '',
   // 划重点：按笔记缓存，渲染后按「原文 + 起始位置」贴回去
-  highlights: { jobId: '', summary: [], visual: [] },
-  highlightPositions: { summary: [], visual: [] },
+  highlights: { jobId: '', summary: [], visual: [], quiz: [] },
+  highlightPositions: { summary: [], visual: [], quiz: [] },
   // 「我的理解」：按任务缓存，key 是去掉时间戳的知识点标题
   pointNotes: { jobId: '', map: {} },
   // 笔记搜索
@@ -1626,8 +1626,8 @@ function openNote(jobId) {
   state.renderedVisualJob = '';
   state.renderedVisual = '';
   if (state.highlights.jobId !== jobId) {
-    state.highlights = { jobId: '', summary: [], visual: [] };
-    state.highlightPositions = { summary: [], visual: [] };
+    state.highlights = { jobId: '', summary: [], visual: [], quiz: [] };
+    state.highlightPositions = { summary: [], visual: [], quiz: [] };
   }
   updatePager();
   setView('job');
@@ -2585,6 +2585,7 @@ function renderQuiz() {
   elements.quizSortByLevel.checked = state.quizSortByLevel;
 
   if (!questions.length) {
+    state.highlightPositions.quiz = [];
     elements.quizEmptyText.textContent = job && job.summary
       ? '这条笔记生成时还没有练习题，可以现在补一份。'
       : '这条笔记还没有练习题。';
@@ -2601,6 +2602,8 @@ function renderQuiz() {
   elements.quizList.innerHTML = order
     .map(({ question, index }) => quizCardHtml(question, index, wrongCountOf(job, index)))
     .join('');
+  // 卡片是整段重建的，之前贴在里面的 mark 会一起没了，得重新贴回去
+  applyHighlights('quiz');
 }
 
 function quizCardHtml(question, index, wrongCount) {
@@ -3737,8 +3740,8 @@ async function loadHighlights(jobId) {
   if (!jobId || state.highlights.jobId === jobId) {
     return;
   }
-  state.highlights = { jobId, summary: [], visual: [] };
-  state.highlightPositions = { summary: [], visual: [] };
+  state.highlights = { jobId, summary: [], visual: [], quiz: [] };
+  state.highlightPositions = { summary: [], visual: [], quiz: [] };
   try {
     const result = await api(`/api/jobs/${encodeURIComponent(jobId)}/highlights`);
     if (state.selectedId !== jobId || state.highlights.jobId !== jobId) {
@@ -3747,8 +3750,10 @@ async function loadHighlights(jobId) {
     const list = Array.isArray(result.highlights) ? result.highlights : [];
     state.highlights.summary = list.filter((item) => item.field === 'summary');
     state.highlights.visual = list.filter((item) => item.field === 'visual');
+    state.highlights.quiz = list.filter((item) => item.field === 'quiz');
     applyHighlights('summary');
     applyHighlights('visual');
+    applyHighlights('quiz');
   } catch (_error) {
     // 划重点是附加功能，接口失败就当作还没有标记，不打断阅读
   }
@@ -3792,12 +3797,13 @@ function locateQuote(text, quote, hint) {
  * 塞进 <mark> 后列表结构当场散架，文字也会被搬得七零八落。
  */
 /** 「我的理解」的按钮和输入框也在笔记容器里，但它们不是笔记正文：
-    算偏移、贴高亮、搜索定位都要跳过，否则位置会整体错位。 */
+    算偏移、贴高亮、搜索定位都要跳过，否则位置会整体错位。
+    练习题卡片里的操作按钮同理，而且按钮文字会变（查看答案/收起答案）。 */
 function noteTextWalker(container) {
   return document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       const parent = node.parentElement;
-      if (parent && parent.closest('.kp-ui')) {
+      if (parent && parent.closest('.kp-ui, .quiz-card-actions')) {
         return NodeFilter.FILTER_REJECT;
       }
       return NodeFilter.FILTER_ACCEPT;
@@ -3862,7 +3868,71 @@ function wrapTextRange(container, start, end, className, dataset) {
   return marks;
 }
 
+/** 练习题卡片：每道题自成一块，标记按题号（data-index）锚定。
+    题目可按错题重排，所以不能用「整个题库的字符偏移」。 */
+function quizCardOf(node) {
+  const element = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+  return element && element.closest ? element.closest('.quiz-card') : null;
+}
+
+function applyQuizHighlights() {
+  const cards = Array.from(elements.quizList.querySelectorAll('.quiz-card'));
+  cards.forEach((card) => unwrapHighlights(card));
+  const usable = state.highlights.jobId && state.highlights.jobId === state.selectedId;
+  const records = usable ? (state.highlights.quiz || []) : [];
+  const byAnchor = new Map();
+  records.forEach((record) => {
+    const anchor = String(record.anchor || '');
+    if (!byAnchor.has(anchor)) {
+      byAnchor.set(anchor, []);
+    }
+    byAnchor.get(anchor).push(record);
+  });
+  const positions = [];
+  cards.forEach((card) => {
+    const anchor = String(card.dataset.index || '');
+    const list = byAnchor.get(anchor);
+    if (!list || !list.length) {
+      return;
+    }
+    const text = noteText(card);
+    const positioned = [];
+    let occupied = 0;
+    list
+      .slice()
+      .sort((a, b) => (Number(a.start) || 0) - (Number(b.start) || 0) || Number(a.id) - Number(b.id))
+      .forEach((record) => {
+        const at = locateQuote(text, record.quote, record.start);
+        if (at < 0) {
+          return;
+        }
+        const finish = at + record.quote.length;
+        // 历史数据可能重叠，重叠部分不嵌套第二层，免得清除时只掉了外壳
+        if (at < occupied) {
+          return;
+        }
+        positioned.push({ record, start: at, end: finish });
+        occupied = finish;
+      });
+    positioned.forEach((item) => {
+      wrapTextRange(
+        card,
+        item.start,
+        item.end,
+        `note-hl hl-${item.record.color || 'yellow'}`,
+        { highlightId: item.record.id }
+      );
+      positions.push({ ...item, anchor });
+    });
+  });
+  state.highlightPositions.quiz = positions;
+}
+
 function applyHighlights(field) {
+  if (field === 'quiz') {
+    applyQuizHighlights();
+    return;
+  }
   const container = highlightContainer(field);
   if (!container) {
     return;
@@ -3944,12 +4014,22 @@ function currentSelectionContext() {
   const range = selection.getRangeAt(0);
   let container = null;
   let field = '';
+  let anchor = '';
   if (elements.summaryContent.contains(range.commonAncestorContainer)) {
     container = elements.summaryContent;
     field = 'summary';
   } else if (elements.visualContent.contains(range.commonAncestorContainer)) {
     container = elements.visualContent;
     field = 'visual';
+  } else if (elements.quizList.contains(range.commonAncestorContainer)) {
+    const card = quizCardOf(range.commonAncestorContainer);
+    // 跨题选中没有归属，宁可不标，也不要把标记贴到错误的题上
+    if (!card) {
+      return null;
+    }
+    container = card;
+    field = 'quiz';
+    anchor = String(card.dataset.index || '');
   }
   if (!container) {
     return null;
@@ -3967,12 +4047,18 @@ function currentSelectionContext() {
       start = corrected;
     }
   }
-  return { field, container, start, quote, end: start + quote.length, range };
+  return { field, container, start, quote, end: start + quote.length, range, anchor };
 }
 
 function overlappingHighlights(context) {
   const positioned = state.highlightPositions[context.field] || [];
-  return positioned.filter((item) => item.start < context.end && item.end > context.start);
+  return positioned.filter((item) => {
+    // 练习题里每道题是独立的坐标系，不能拿别的题的区间来比
+    if (context.field === 'quiz' && String(item.anchor || '') !== String(context.anchor || '')) {
+      return false;
+    }
+    return item.start < context.end && item.end > context.start;
+  });
 }
 
 function hideHighlightPalette() {
@@ -4075,6 +4161,7 @@ async function addHighlight(context, color) {
       field: context.field,
       quote: context.quote,
       start: context.start,
+      anchor: context.anchor || '',
       color
     })
   });

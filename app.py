@@ -474,7 +474,7 @@ def create_highlight(job_id: str, payload: HighlightCreate) -> dict:
     if not quote:
         raise HTTPException(status_code=422, detail="没有选中文字。")
     highlight = database.add_highlight(
-        job_id, payload.field, quote, payload.start, payload.color
+        job_id, payload.field, quote, payload.start, payload.color, payload.anchor
     )
     return {"highlight": highlight}
 

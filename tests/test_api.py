@@ -208,6 +208,21 @@ def test_highlight_endpoints_create_list_and_delete(tmp_path, monkeypatch):
         )
         assert invalid.status_code == 422
 
+        # 练习题区：field=quiz 必须带上题号，否则重排后会贴错题
+        quiz = client.post(
+            f"/api/jobs/{job['id']}/highlights",
+            headers=HEADERS,
+            json={
+                "field": "quiz",
+                "quote": "越界异常",
+                "start": 4,
+                "anchor": "2",
+                "color": "green",
+            },
+        )
+        assert quiz.status_code == 200
+        assert quiz.json()["highlight"]["anchor"] == "2"
+
         missing = client.get(
             "/api/jobs/not-a-job/highlights", headers=HEADERS
         )
@@ -217,6 +232,14 @@ def test_highlight_endpoints_create_list_and_delete(tmp_path, monkeypatch):
             f"/api/jobs/{job['id']}/highlights/{highlight['id']}", headers=HEADERS
         )
         assert removed.status_code == 200
+        remaining = client.get(
+            f"/api/jobs/{job['id']}/highlights", headers=HEADERS
+        ).json()["highlights"]
+        assert [item["id"] for item in remaining] == [quiz.json()["highlight"]["id"]]
+        assert remaining[0]["field"] == "quiz"
+        client.delete(
+            f"/api/jobs/{job['id']}/highlights/{remaining[0]['id']}", headers=HEADERS
+        )
         assert client.get(
             f"/api/jobs/{job['id']}/highlights", headers=HEADERS
         ).json()["highlights"] == []

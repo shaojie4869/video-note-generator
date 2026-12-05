@@ -198,6 +198,16 @@ class Database:
                 )
                 """
             )
+            # 练习题区的标记要记住「属于第几道题」：题目会按错题重排，
+            # 只存整个列表的偏移，换一次排序就全串位。
+            highlight_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(note_highlights)").fetchall()
+            }
+            if "anchor" not in highlight_columns:
+                connection.execute(
+                    "ALTER TABLE note_highlights ADD COLUMN anchor TEXT NOT NULL DEFAULT ''"
+                )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_highlights_job "
                 "ON note_highlights(job_id, field)"
@@ -873,15 +883,30 @@ class Database:
     # ---------- 划重点 ----------
 
     def add_highlight(
-        self, job_id: str, field: str, quote: str, start: int, color: str
+        self,
+        job_id: str,
+        field: str,
+        quote: str,
+        start: int,
+        color: str,
+        anchor: str = "",
     ) -> dict[str, Any]:
         with self._lock, self._connect() as connection:
             cursor = connection.execute(
                 """
-                INSERT INTO note_highlights (job_id, field, quote, start, color, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO note_highlights
+                    (job_id, field, quote, start, color, anchor, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (job_id, field, quote, max(0, int(start)), color, utc_now()),
+                (
+                    job_id,
+                    field,
+                    quote,
+                    max(0, int(start)),
+                    color,
+                    anchor or "",
+                    utc_now(),
+                ),
             )
             row = connection.execute(
                 "SELECT * FROM note_highlights WHERE id = ?", (cursor.lastrowid,)
@@ -892,9 +917,9 @@ class Database:
         with self._connect() as connection:
             rows = connection.execute(
                 """
-                SELECT id, job_id, field, quote, start, color, created_at
+                SELECT id, job_id, field, quote, start, color, anchor, created_at
                 FROM note_highlights WHERE job_id = ?
-                ORDER BY start, id
+                ORDER BY field, anchor, start, id
                 """,
                 (job_id,),
             ).fetchall()

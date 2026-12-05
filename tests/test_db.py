@@ -98,6 +98,28 @@ def test_highlights_are_stored_listed_and_removed_with_job(tmp_path):
     assert database.delete_highlight(job["id"], kept["id"]) is False
 
 
+def test_quiz_highlight_keeps_question_anchor(tmp_path):
+    """练习题区的标记要带题号：题目会按错题重排，只靠偏移会贴到别的题上。"""
+    database = Database(tmp_path / "history.db")
+    job = database.create_job("local", "/videos/1.mp4", "课程", "ck", 0)
+
+    first = database.add_highlight(job["id"], "quiz", "进程与线程的区别", 6, "yellow", "3")
+    second = database.add_highlight(job["id"], "quiz", "越界异常", 0, "pink", "0")
+    assert first["anchor"] == "3"
+    assert first["start"] == 6
+    assert second["anchor"] == "0"
+
+    listed = database.list_highlights(job["id"])
+    assert {item["id"] for item in listed} == {first["id"], second["id"]}
+    assert all(item["field"] == "quiz" for item in listed)
+    # 按题号排，题内再按起始位置排
+    assert [item["anchor"] for item in listed] == ["0", "3"]
+
+    # 笔记区的标记没有题号，anchor 为空，不能被当成第 0 题
+    note = database.add_highlight(job["id"], "summary", "逻辑地址", 0, "blue")
+    assert note["anchor"] == ""
+
+
 def test_usage_today_uses_local_midnight(tmp_path):
     """「今日」按本机时区的零点切，不能按 UTC 切（否则早上 8 点前算到昨天）。"""
     from datetime import datetime, timedelta, timezone
