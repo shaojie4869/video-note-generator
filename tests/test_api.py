@@ -439,3 +439,89 @@ def test_course_rejects_unknown_author():
         )
         assert response.status_code == 400
         client.delete(f"/api/courses/{course['id']}", headers=HEADERS)
+
+
+def _tiny_png() -> bytes:
+    import base64
+
+    return base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )
+
+
+def test_point_image_upload_list_and_delete(tmp_path, monkeypatch):
+    """「我的理解」的插图：字节直传、按知识点归档、能取回来也能删掉。"""
+    monkeypatch.setattr(application.jobs, "_start", lambda *args: None)
+    video = tmp_path / "note.mp4"
+    video.write_bytes(b"test")
+    with TestClient(application.app, base_url="http://127.0.0.1:8765") as client:
+        job = client.post(
+            "/api/jobs",
+            headers=HEADERS,
+            json={"source_type": "local", "source_ref": str(video), "title": "笔记"},
+        ).json()["job"]
+        png = _tiny_png()
+        uploaded = client.post(
+            f"/api/jobs/{job['id']}/point-images",
+            headers={**HEADERS, "Content-Type": "image/png"},
+            params={"key": "逻辑地址与物理地址"},
+            content=png,
+        )
+        assert uploaded.status_code == 200
+        image = uploaded.json()["image"]
+        assert image["mime"] == "image/png"
+        assert image["point_key"] == "逻辑地址与物理地址"
+        # <img> 发不出自定义头，所以地址必须走不带守卫的 /media
+        assert image["url"].startswith("/media/point-images/")
+        assert client.get(image["url"]).status_code == 200
+
+        fetched = client.get(
+            f"/api/jobs/{job['id']}/point-images/{image['id']}", headers=HEADERS
+        )
+        assert fetched.status_code == 200
+        assert fetched.content == png
+        assert fetched.headers["content-type"].startswith("image/png")
+
+        listed = client.get(f"/api/jobs/{job['id']}/point-notes", headers=HEADERS).json()
+        assert [item["id"] for item in listed["images"]] == [image["id"]]
+
+        # 不是图片的字节要被挡住，不能靠扩展名混进来
+        rejected = client.post(
+            f"/api/jobs/{job['id']}/point-images",
+            headers={**HEADERS, "Content-Type": "image/png"},
+            params={"key": "x"},
+            content=b"not an image at all",
+        )
+        assert rejected.status_code == 415
+
+        # 没带知识点标识就无法归档
+        no_key = client.post(
+            f"/api/jobs/{job['id']}/point-images",
+            headers={**HEADERS, "Content-Type": "image/png"},
+            content=png,
+        )
+        assert no_key.status_code == 400
+
+        removed = client.delete(
+            f"/api/jobs/{job['id']}/point-images/{image['id']}", headers=HEADERS
+        )
+        assert removed.status_code == 200
+        assert (
+            client.get(
+                f"/api/jobs/{job['id']}/point-images/{image['id']}", headers=HEADERS
+            ).status_code
+            == 404
+        )
+
+        # 删任务时目录一起清掉，别在磁盘上留孤儿图
+        second = client.post(
+            f"/api/jobs/{job['id']}/point-images",
+            headers={**HEADERS, "Content-Type": "image/png"},
+            params={"key": "x"},
+            content=png,
+        ).json()["image"]
+        folder = application.POINT_IMAGE_DIR / job["id"]
+        assert folder.is_dir()
+        client.delete(f"/api/jobs/{job['id']}", headers=HEADERS)
+        assert not folder.exists()
+        assert second["id"]

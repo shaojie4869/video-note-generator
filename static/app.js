@@ -68,7 +68,7 @@ const state = {
   highlights: { jobId: '', summary: [], visual: [], quiz: [] },
   highlightPositions: { summary: [], visual: [], quiz: [] },
   // 「我的理解」：按任务缓存，key 是去掉时间戳的知识点标题
-  pointNotes: { jobId: '', map: {} },
+  pointNotes: { jobId: '', map: {}, images: {} },
   // 笔记搜索
   search: { query: '', results: [], request: 0 },
   // 从搜索结果跳进笔记后，需要在正文里定位并高亮
@@ -3634,10 +3634,10 @@ function collectPointGroups(container) {
 
 async function loadPointNotes(jobId) {
   if (!jobId) {
-    return {};
+    return { map: {}, images: {} };
   }
   if (state.pointNotes.jobId === jobId) {
-    return state.pointNotes.map;
+    return { map: state.pointNotes.map, images: state.pointNotes.images || {} };
   }
   try {
     const data = await api(`/api/jobs/${encodeURIComponent(jobId)}/point-notes`);
@@ -3645,12 +3645,114 @@ async function loadPointNotes(jobId) {
     (data.notes || []).forEach((item) => {
       map[item.point_key] = item;
     });
-    state.pointNotes = { jobId, map };
-    return map;
+    const images = {};
+    (data.images || []).forEach((item) => {
+      (images[item.point_key] || (images[item.point_key] = [])).push(item);
+    });
+    state.pointNotes = { jobId, map, images };
+    return { map, images };
   } catch (_error) {
     // 旧后端没有这个接口时不要打断阅读，按钮照常能点，只是存不下来
-    return {};
+    return { map: {}, images: {} };
   }
+}
+
+/** 图片地址：后端直接给 url，老数据没有就按 id 拼。 */
+function pointImageUrl(jobId, image) {
+  return image.url || `/api/jobs/${encodeURIComponent(jobId)}/point-images/${image.id}`;
+}
+
+/** 缩略图只有 240px 宽，PPT 截图那样的小字看不清，点一下要看大图。 */
+function showImagePreview(src) {
+  let overlay = document.getElementById('image-preview');
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.id = 'image-preview';
+    overlay.className = 'image-preview';
+    overlay.hidden = true;
+    const img = document.createElement('img');
+    img.alt = '图片预览';
+    overlay.appendChild(img);
+    overlay.addEventListener('click', () => {
+      overlay.hidden = true;
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        overlay.hidden = true;
+      }
+    });
+    document.body.appendChild(overlay);
+  }
+  overlay.querySelector('img').src = src;
+  overlay.hidden = false;
+}
+
+/** 把一张图放进「我的理解」的图区，返回 figure。 */
+function renderPointImage(section, jobId, image) {
+  const gallery = section.querySelector('.kp-images');
+  if (!gallery) {
+    return null;
+  }
+  const figure = document.createElement('figure');
+  figure.className = 'kp-shot';
+  figure.dataset.imageId = image.id;
+
+  const img = document.createElement('img');
+  img.src = pointImageUrl(jobId, image);
+  img.alt = '我的理解插图';
+  img.loading = 'lazy';
+  img.addEventListener('click', () => showImagePreview(img.src));
+
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'kp-shot-del';
+  remove.title = '删除这张图片';
+  remove.setAttribute('aria-label', '删除这张图片');
+  remove.textContent = '×';
+  remove.addEventListener('click', async () => {
+    try {
+      await api(
+        `/api/jobs/${encodeURIComponent(jobId)}/point-images/${image.id}`,
+        { method: 'DELETE' }
+      );
+      figure.remove();
+      forgetPointImage(jobId, section.dataset.kpKey, image.id);
+      syncPointGallery(section);
+    } catch (error) {
+      showToast(error.message || '删除失败。', 'error');
+    }
+  });
+
+  figure.append(img, remove);
+  gallery.appendChild(figure);
+  syncPointGallery(section);
+  return figure;
+}
+
+/** 图区没有图就藏起来，不留一条空白。 */
+function syncPointGallery(section) {
+  const gallery = section.querySelector('.kp-images');
+  if (gallery) {
+    gallery.hidden = !gallery.children.length;
+  }
+}
+
+function forgetPointImage(jobId, key, imageId) {
+  if (state.pointNotes.jobId !== jobId || !state.pointNotes.images) {
+    return;
+  }
+  const list = state.pointNotes.images[key] || [];
+  state.pointNotes.images[key] = list.filter((item) => item.id !== imageId);
+}
+
+/** 文字框跟着内容长高：默认 3 行是最小高度，超过就按实际行数展开。 */
+function autoGrowPointInput(input) {
+  if (!input || !input.offsetParent) {
+    // 面板还藏着时量不出高度，等展开时再算
+    return;
+  }
+  input.style.height = 'auto';
+  input.style.height = `${input.scrollHeight + 2}px`;
 }
 
 /** 「我的理解」的按钮 + 输入面板。知识点和自测题共用一套，行为才不会两边不一样。 */
@@ -3674,19 +3776,108 @@ function mountPointEditor(section, jobId, key, titleText) {
   const status = document.createElement('span');
   status.className = 'kp-status';
   status.dataset.status = 'idle';
-  head.append(title, status);
+
+  const addImage = document.createElement('button');
+  addImage.type = 'button';
+  addImage.className = 'kp-add-image';
+  addImage.textContent = '＋ 图片';
+  addImage.title = '插入截图（也可以直接 Ctrl+V 粘贴图片，或把图片拖进来）';
+
+  const headActions = document.createElement('span');
+  headActions.className = 'kp-panel-actions';
+  headActions.append(addImage, status);
+  head.append(title, headActions);
 
   const input = document.createElement('textarea');
   input.className = 'kp-input';
   input.rows = 3;
   input.spellcheck = false;
   input.placeholder = '写下自己的理解、疑问、和已学内容的联系…（停止输入后自动保存）';
-  panel.append(head, input);
+
+  const gallery = document.createElement('div');
+  gallery.className = 'kp-images kp-ui';
+  gallery.hidden = true;
+
+  // 用原生 file input 而不是 window 对话框：WebView 里这个最稳
+  const picker = document.createElement('input');
+  picker.type = 'file';
+  picker.accept = 'image/png,image/jpeg,image/gif,image/webp,image/bmp';
+  picker.multiple = true;
+  picker.hidden = true;
+  picker.className = 'kp-ui';
+
+  panel.append(head, input, gallery, picker);
   section.append(toggle, panel);
+
+  const uploadImages = async (files) => {
+    const list = Array.from(files || []).filter(
+      (file) => file && /^image\//.test(file.type)
+    );
+    if (!list.length) {
+      return;
+    }
+    status.dataset.status = 'saving';
+    for (const file of list) {
+      try {
+        const data = await api(
+          `/api/jobs/${encodeURIComponent(jobId)}/point-images?key=${encodeURIComponent(key)}`,
+          { method: 'POST', headers: { 'Content-Type': file.type }, body: file }
+        );
+        if (data && data.image) {
+          renderPointImage(section, jobId, data.image);
+          if (state.pointNotes.jobId !== jobId) {
+            state.pointNotes = { jobId, map: {}, images: {} };
+          }
+          if (!state.pointNotes.images) {
+            state.pointNotes.images = {};
+          }
+          (state.pointNotes.images[key] || (state.pointNotes.images[key] = [])).push(
+            data.image
+          );
+          toggle.classList.add('has-note');
+        }
+      } catch (error) {
+        showToast(error.message || '图片插入失败。', 'error');
+      }
+    }
+    status.dataset.status = 'saved';
+  };
+
+  addImage.addEventListener('click', () => picker.click());
+  picker.addEventListener('change', () => {
+    uploadImages(picker.files);
+    picker.value = '';
+  });
+  // 截图最顺手的操作是直接粘贴，不用先存成文件
+  input.addEventListener('paste', (event) => {
+    const items = Array.from((event.clipboardData && event.clipboardData.items) || []);
+    const files = items
+      .filter((item) => item.kind === 'file' && /^image\//.test(item.type))
+      .map((item) => item.getAsFile())
+      .filter(Boolean);
+    if (!files.length) {
+      return;
+    }
+    event.preventDefault();
+    uploadImages(files);
+  });
+  panel.addEventListener('dragover', (event) => {
+    if (event.dataTransfer && Array.from(event.dataTransfer.types).includes('Files')) {
+      event.preventDefault();
+    }
+  });
+  panel.addEventListener('drop', (event) => {
+    if (!event.dataTransfer || !event.dataTransfer.files.length) {
+      return;
+    }
+    event.preventDefault();
+    uploadImages(event.dataTransfer.files);
+  });
 
   let timer = 0;
   const refreshMark = () => {
-    toggle.classList.toggle('has-note', Boolean(input.value.trim()));
+    const hasImage = Boolean(section.querySelector('.kp-images:not([hidden])'));
+    toggle.classList.toggle('has-note', Boolean(input.value.trim()) || hasImage);
   };
   const save = async () => {
     timer = 0;
@@ -3699,7 +3890,7 @@ function mountPointEditor(section, jobId, key, titleText) {
       // 同步本地缓存：同一篇笔记重新渲染时（切模块、刷新详情）要能立刻回填，
       // 否则会读到「第一次打开时还没有内容」的旧缓存，看起来像没保存成功。
       if (state.pointNotes.jobId !== jobId) {
-        state.pointNotes = { jobId, map: {} };
+        state.pointNotes = { jobId, map: {}, images: {} };
       }
       if (input.value.trim()) {
         state.pointNotes.map[key] = { point_key: key, content: input.value };
@@ -3714,6 +3905,7 @@ function mountPointEditor(section, jobId, key, titleText) {
     }
   };
   input.addEventListener('input', () => {
+    autoGrowPointInput(input);
     window.clearTimeout(timer);
     timer = window.setTimeout(save, 700);
   });
@@ -3729,6 +3921,8 @@ function mountPointEditor(section, jobId, key, titleText) {
     toggle.setAttribute('aria-expanded', String(open));
     section.classList.toggle('is-open', open);
     if (open) {
+      // 面板藏起来时量不到 scrollHeight，必须展开后再算高度
+      autoGrowPointInput(input);
       input.focus();
     }
   });
@@ -3744,6 +3938,10 @@ function setPointEditorOpen(section, open) {
   panel.hidden = !open;
   toggle.setAttribute('aria-expanded', String(open));
   section.classList.toggle('is-open', open);
+  if (open) {
+    // 藏着的面板量不到 scrollHeight，展开后必须补一次
+    autoGrowPointInput(section.querySelector('.kp-input'));
+  }
 }
 
 function decoratePointNotes(container, jobId) {
@@ -3844,27 +4042,32 @@ function fillPointNotes(container, jobId) {
   if (!container.querySelector('.kp-block')) {
     return;
   }
-  loadPointNotes(jobId).then((notes) => {
+  loadPointNotes(jobId).then((data) => {
     // 期间可能已经切到别的笔记，别把内容填错地方
     if (container.dataset.noteJob !== (jobId || '')) {
       return;
     }
+    const notes = data.map || {};
+    const images = data.images || {};
     container.querySelectorAll('.kp-block').forEach((section) => {
-      const saved = notes[section.dataset.kpKey];
-      if (!saved || !saved.content) {
-        return;
-      }
+      const key = section.dataset.kpKey;
+      const saved = notes[key];
+      const shots = images[key] || [];
       const input = section.querySelector('.kp-input');
       const toggle = section.querySelector('.kp-toggle');
-      if (input && !input.value) {
+      if (saved && saved.content && input && !input.value) {
         input.value = saved.content;
       }
-      if (toggle) {
-        toggle.classList.add('has-note');
+      shots.forEach((image) => renderPointImage(section, jobId, image));
+      // 有文字或图片都算「写过」：按钮带圆点，默认展开，省得每次都要点一下
+      if ((saved && saved.content) || shots.length) {
+        if (toggle) {
+          toggle.classList.add('has-note');
+        }
+        setPointEditorOpen(section, true);
       }
-      // 写过内容的默认展开，省得每次都要点一下才看得到自己的笔记；
-      // 空的保持收起，不占版面。
-      setPointEditorOpen(section, true);
+      // 展开后按内容量高度（包括图片上方那段文字）
+      autoGrowPointInput(input);
     });
   });
 }

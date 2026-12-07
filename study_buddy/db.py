@@ -225,6 +225,25 @@ class Database:
                 )
                 """
             )
+            # 「我的理解」里插入的图片：文件放 data/point-images/<job>/，这里只存索引。
+            # 不塞进 content，是因为一张截图动辄几百 KB，塞进去会把笔记接口撑爆。
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS point_images (
+                    id TEXT PRIMARY KEY,
+                    job_id TEXT NOT NULL,
+                    point_key TEXT NOT NULL,
+                    file_name TEXT NOT NULL,
+                    mime TEXT NOT NULL,
+                    size INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_point_images "
+                "ON point_images(job_id, point_key)"
+            )
             # 本地用量账本：平台只给余额汇总，看不到单次调用，只能自己记。
             connection.execute(
                 """
@@ -369,6 +388,7 @@ class Database:
                     "DELETE FROM note_highlights WHERE job_id = ?", (job_id,)
                 )
                 connection.execute("DELETE FROM point_notes WHERE job_id = ?", (job_id,))
+                connection.execute("DELETE FROM point_images WHERE job_id = ?", (job_id,))
             return cursor.rowcount > 0
 
     def bump_question_wrong(self, job_id: str, index: int, delta: int = 1) -> int:
@@ -969,6 +989,74 @@ class Database:
                 """,
                 (job_id, key, text, utc_now()),
             )
+
+    def add_point_image(
+        self,
+        job_id: str,
+        image_id: str,
+        point_key: str,
+        file_name: str,
+        mime: str,
+        size: int,
+    ) -> dict[str, Any]:
+        """登记一张挂在某个「我的理解」下的图片。文件本身由调用方写到磁盘。"""
+        with self._lock, self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO point_images
+                    (id, job_id, point_key, file_name, mime, size, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    image_id,
+                    job_id,
+                    point_key,
+                    file_name,
+                    mime,
+                    max(0, int(size)),
+                    utc_now(),
+                ),
+            )
+            row = connection.execute(
+                "SELECT * FROM point_images WHERE id = ?", (image_id,)
+            ).fetchone()
+        return dict(row) if row else {}
+
+    def list_point_images(self, job_id: str) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, job_id, point_key, file_name, mime, size, created_at
+                FROM point_images WHERE job_id = ?
+                ORDER BY created_at, id
+                """,
+                (job_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_point_image(self, job_id: str, image_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM point_images WHERE id = ? AND job_id = ?",
+                (image_id, job_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def delete_point_image(self, job_id: str, image_id: str) -> bool:
+        with self._lock, self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM point_images WHERE id = ? AND job_id = ?",
+                (image_id, job_id),
+            )
+            return cursor.rowcount > 0
+
+    def point_image_file_names(self, job_id: str) -> list[str]:
+        """删任务时用来清磁盘文件。"""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT file_name FROM point_images WHERE job_id = ?", (job_id,)
+            ).fetchall()
+        return [row["file_name"] for row in rows]
 
     # ---------- 搜索笔记 ----------
 

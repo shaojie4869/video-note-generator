@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import subprocess
 import sys
 import time
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote, urlparse
@@ -15,7 +17,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from study_buddy import __version__
-from study_buddy.config import BASE_DIR, SettingsManager
+from study_buddy.config import BASE_DIR, DATA_DIR, SettingsManager
 from study_buddy.courses import auto_group, parse_sequence
 from study_buddy.db import MISC_COURSE_ID, Database
 from study_buddy.build_info import build_id
@@ -488,10 +490,16 @@ def remove_highlight(job_id: str, highlight_id: int) -> dict:
 
 @app.get("/api/jobs/{job_id}/point-notes")
 def list_point_notes(job_id: str) -> dict:
-    """读这篇笔记里所有「我的理解」。"""
+    """读这篇笔记里所有「我的理解」，连同里面插入的图片索引。"""
     if not database.get_job(job_id):
         raise HTTPException(status_code=404, detail="任务不存在。")
-    return {"notes": database.list_point_notes(job_id)}
+    return {
+        "notes": database.list_point_notes(job_id),
+        "images": [
+            {**row, "url": point_image_url(job_id, row)}
+            for row in database.list_point_images(job_id)
+        ],
+    }
 
 
 @app.put("/api/jobs/{job_id}/point-notes")
@@ -504,6 +512,101 @@ def save_point_note(job_id: str, payload: PointNoteUpdate) -> dict:
         raise HTTPException(status_code=400, detail="知识点标识不能为空。")
     database.save_point_note(job_id, key, payload.content)
     return {"ok": True, "key": key}
+
+
+# ---------- 「我的理解」里插入的图片 ----------
+
+POINT_IMAGE_DIR = DATA_DIR / "point-images"
+POINT_IMAGE_MAX_BYTES = 12 * 1024 * 1024
+POINT_IMAGE_DIR.mkdir(parents=True, exist_ok=True)
+
+# 只认这几类，按文件头判断，不信前端传的 Content-Type / 扩展名
+_IMAGE_SIGNATURES = (
+    (b"\x89PNG\r\n\x1a\n", "png", "image/png"),
+    (b"\xff\xd8\xff", "jpg", "image/jpeg"),
+    (b"GIF87a", "gif", "image/gif"),
+    (b"GIF89a", "gif", "image/gif"),
+    (b"BM", "bmp", "image/bmp"),
+)
+
+
+def sniff_image(data: bytes) -> tuple[str, str] | None:
+    for signature, ext, mime in _IMAGE_SIGNATURES:
+        if data.startswith(signature):
+            return ext, mime
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp", "image/webp"
+    return None
+
+
+def point_image_folder(job_id: str) -> Path:
+    folder = POINT_IMAGE_DIR / job_id
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def point_image_url(job_id: str, row: dict) -> str:
+    """给前端用的地址。走 /media 而不是 /api：
+    <img> 发不出 X-Study-Buddy 头，会被接口守卫拦成 403。"""
+    return f"/media/point-images/{job_id}/{row['file_name']}"
+
+
+@app.post("/api/jobs/{job_id}/point-images")
+async def add_point_image(job_id: str, request: Request, key: str = "") -> dict:
+    """上传一张图片到某个「我的理解」。
+
+    直接收原始字节而不是 multipart：少一个 python-multipart 依赖，
+    前端用 Blob 直传也简单。
+    """
+    if not database.get_job(job_id):
+        raise HTTPException(status_code=404, detail="任务不存在。")
+    point_key = (key or "").strip()
+    if not point_key:
+        raise HTTPException(status_code=400, detail="知识点标识不能为空。")
+    data = await request.body()
+    if not data:
+        raise HTTPException(status_code=422, detail="图片内容为空。")
+    if len(data) > POINT_IMAGE_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="图片太大，请压缩到 12MB 以内。")
+    sniffed = sniff_image(data)
+    if not sniffed:
+        raise HTTPException(
+            status_code=415, detail="只支持 PNG / JPG / GIF / WebP / BMP 图片。"
+        )
+    ext, mime = sniffed
+    image_id = uuid.uuid4().hex
+    file_name = f"{image_id}.{ext}"
+    folder = point_image_folder(job_id)
+    (folder / file_name).write_bytes(data)
+    row = database.add_point_image(
+        job_id, image_id, point_key, file_name, mime, len(data)
+    )
+    return {"image": {**row, "url": point_image_url(job_id, row)}}
+
+
+@app.get("/api/jobs/{job_id}/point-images/{image_id}")
+def get_point_image(job_id: str, image_id: str) -> FileResponse:
+    row = database.get_point_image(job_id, image_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="图片不存在。")
+    path = POINT_IMAGE_DIR / job_id / row["file_name"]
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="图片文件已丢失。")
+    return FileResponse(path, media_type=row["mime"])
+
+
+@app.delete("/api/jobs/{job_id}/point-images/{image_id}")
+def remove_point_image(job_id: str, image_id: str) -> dict:
+    row = database.get_point_image(job_id, image_id)
+    if not row or not database.delete_point_image(job_id, image_id):
+        raise HTTPException(status_code=404, detail="图片不存在。")
+    path = POINT_IMAGE_DIR / job_id / row["file_name"]
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        # 文件删不掉不影响索引已经清掉，下次启动会剩个孤儿文件而已
+        pass
+    return {"ok": True}
 
 
 @app.post("/api/jobs/{job_id}/questions")
@@ -577,6 +680,8 @@ def delete_job(job_id: str) -> dict:
     try:
         if not jobs.delete(job_id):
             raise HTTPException(status_code=404, detail="任务不存在。")
+        # 笔记没了，里面插图也没必要留着
+        shutil.rmtree(POINT_IMAGE_DIR / job_id, ignore_errors=True)
         return {"ok": True}
     except ValueError as exc:
         raise error_http(exc) from exc
@@ -612,6 +717,12 @@ def download_transcript(job_id: str) -> PlainTextResponse:
 
 
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+# 「我的理解」里的插图走静态目录：<img> 不能带自定义请求头，走 /api 会被守卫拦掉
+app.mount(
+    "/media/point-images",
+    StaticFiles(directory=POINT_IMAGE_DIR),
+    name="point-images",
+)
 
 
 @app.get("/", response_class=FileResponse)
