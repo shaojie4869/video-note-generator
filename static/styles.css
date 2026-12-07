@@ -3512,16 +3512,19 @@ mark.search-mark {
   background: var(--primary-soft);
 }
 
-/* 插图区：横向排，几张图一行放不下就换行；图整体宽度受限，不撑爆面板 */
+/* 插图区：一张图占一整行，按容器宽度等比铺开。
+   早先限成 240×180 的缩略图，PPT 截图那种小字根本看不清，等于逼人点开放大。 */
 .kp-images {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
   margin-top: 8px;
 }
 
 .kp-shot {
   position: relative;
+  width: 100%;
   margin: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -3531,11 +3534,11 @@ mark.search-mark {
 
 .kp-shot img {
   display: block;
-  max-width: 240px;
-  max-height: 180px;
+  /* 宽图缩到容器宽，窄图保持原始像素（再拉大只会变糊，看不清的字也看不清） */
   width: auto;
+  max-width: 100%;
   height: auto;
-  object-fit: contain;
+  margin: 0 auto;
   cursor: zoom-in;
 }
 
